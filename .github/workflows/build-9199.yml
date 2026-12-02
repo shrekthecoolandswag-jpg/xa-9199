@@ -27,6 +27,7 @@ jobs:
           sudo mkdir -p /opt/openxechain
           sudo chown -R $USER:$USER /opt/openxechain
           U="https://github.com"
+          git config --global url."https://github.com".insteadOf git@github.com:
           git clone --recursive "${U}/OpenXeChain/buildscript.git" /tmp/oxc
           git clone "${U}/Jacckii/Xbox360-Series-Controllers-Bridge.git" /tmp/bridge
           cd /tmp/oxc
