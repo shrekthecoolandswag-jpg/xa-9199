@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * xa: the Xbox Wireless Adapter driver as an Xbox 360 system DLL (kernel 17559).
+ * xa: the Xbox Wireless Adapter driver as an Xbox 360 system DLL (kernel 9199).
  *
  * A class driver linked into the kernel's runtime USB driver list claims the adapter
  * (045e:02fe). AddDevice opens its endpoints; a driver thread then runs the portable
@@ -65,10 +65,10 @@ struct ldr_entry {
  * XAM worker-pool thread (priority 6) and the title's workers. At the default 5 the
  * driver thread starved whenever the guide opened (that XAM worker kept the processor
  * busy): no input, the controller dropped, and the guide waited on it. A system-process
- * thread may only go up to 9 (17559 clamps the base to 2..9), which is above that worker.
+ * thread may only go up to 9 (the base is clamped to the process's 2..9 range), which is above that worker.
  * It still only runs in short bursts (2 ms sleeps, drain_rx capped). */
 #define THREAD_PRIORITY 9
-/* KTHREAD fields (kernel 17559, KeSetBasePriorityThread): current priority, and the
+/* KTHREAD fields (kernel 9199, KeSetBasePriorityThread): current priority, and the
  * process base / lowest / highest base priority the increment is clamped to */
 #define KTHREAD_PRIORITY 0x70
 #define KTHREAD_PRIORITY_MIN 0xc8
@@ -78,32 +78,28 @@ struct ldr_entry {
  * while a backlog drains */
 #define DRAIN_MAX 64
 
-/* ---- kernel 17559 ---------------------------------------------------------------------- */
-#define K_DRIVER_LIST 0x801A8048    /* LIST_ENTRY head walked by UsbdSelectClassDriver */
-#define K_USBD_TIMER_DPC 0x801721D0 /* Usbd's own DPC: byte 3 = target processor + 1 */
-#define K_WGC_DRIVER 0x80172598     /* the console's wireless (FF/5D/81) driver entry */
-/* kernel 17559 list of USB devices no driver claimed: 20 entries, {node, mask} stride 8
- * (from UsbdTitleDriverSetUnrecognizedPort). An
- * adapter plugged in before we loaded sits here, so we can re-enumerate it (no replug). */
-#define K_UNRECOGNIZED 0x801A7FA0
-#define K_UNRECOGNIZED_COUNT 20
+/* ---- kernel 9199 ------------------------------------------------------------------------ */
+/* Retail kernel 9199 (image base 0x80040000, flat image at 0x80000000). start() checks the code
+ * and data around these before it links or hooks anything. */
+/* LIST_ENTRY head of the runtime class-driver list. UsbdSelectClassDriver (0x800CD3C0) picks
+ * the console's own drivers with a fixed switch, and only for a device it doesn't know calls
+ * the list walk (0x800CD360), which loads this head (lis 0x8015; addi -0x2518) and calls each
+ * entry's match at +0x14 with (interface descriptor, device descriptor). Usbd init makes it an
+ * empty list (0x800CF77C). */
+#define K_DRIVER_LIST 0x8014DAE8
+/* Usbd's own DPC: its controller object (0x8013AD60) holds it at +0x13C, routine 0x800CC2E0.
+ * KeInitializeDpc sets the type (0x0013) and Usbd then sets byte 3 (target processor + 1) to 3,
+ * i.e. hardware thread 2. */
+#define K_USBD_TIMER_DPC 0x8013AE9C
+#define K_USBD_DPC_ROUTINE 0x800CC2E0
+/* the console's wireless (FF/5D/81) driver entry: flags at +8, add-device at +0x0C */
+#define K_WGC_DRIVER 0x801324F8
+#define K_WGC_ADD_DEVICE 0x800E8A10
+/* The 9199 kernel has no UsbdTitleDriverResetAllUnrecognizedPorts (ordinal 890 is past its
+ * last export, 797) and no known way to re-offer a device that was parked as unrecognized
+ * before we loaded. So an adapter already plugged in at boot is not claimed: it has to be
+ * re-plugged once. Hot-plugging after we load works through the linked class driver. */
 #define ORD_UsbdGetDeviceDescriptor 759
-/* UsbdTitleDriverResetAllUnrecognizedPorts (17559 export table: 0x800D9BB8, prologue
- * mflr r12; bl __savegprlr). It re-queries every unrecognized device so the linked class
- * drivers get offered it again. It queues transfers and timers on unlocked Usbd state, so
- * it runs on Usbd's DPC, never blocks, and finishes asynchronously: the caller's context
- * (~0xF40 bytes, kept alive) carries a KEVENT at +0x1c that is set when it's done. */
-#define ORD_UsbdTitleDriverResetAllUnrecognizedPorts 890
-#define RESCAN_CTX_SIZE 0x1000
-#define RESCAN_EVENT 0x1c
-/* The boot grab waits for the title switch after we load to finish (it resets unrecognized
- * ports itself): our loader handing over to Aurora, or, as a launch.ini boot plugin, the
- * boot launching the default title. The running title is XexExecutableModuleHandle (krnl
- * ord 403, a variable). */
-#define ORD_XexExecutableModuleHandle 403
-#define TITLE_WAIT_MS 60000  /* no switch seen by then: go ahead anyway */
-#define TITLE_SETTLE_MS 8000 /* the new title unchanged this long */
-#define RESCAN_WAIT_MS 10000
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 
@@ -124,9 +120,6 @@ long xa_kcall9(const u32 args[9], void *fn);
 
 struct usbd_api usbd;
 static const u8 *(*pUsbdGetDeviceDescriptor)(void *node);
-static void (*pResetAllUnrecognized)(void *context); /* ord 890, optional */
-static HANDLE *pExecutableModule;                     /* ord 403, optional */
-static u8 g_rescan_ctx[RESCAN_CTX_SIZE] __attribute__((aligned(16)));
 static void (*pXexUnloadAndExit)(HANDLE module); /* XexUnloadImageAndExitThread, ord 418 */
 static HANDLE g_self;                            /* our own module handle */
 #define ORD_XexUnloadImageAndExitThread 418
@@ -849,84 +842,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_log("xa: a USB transfer timed out; waiting for the adapter to be re-plugged\n");
 }
 
-/* an adapter plugged in before we loaded was enumerated with no driver and parked in the
- * kernel's unrecognized list; have Usbd offer it to the class drivers again so our (now
- * linked) driver claims it. Saves a replug after each boot. A plain UsbdResetDevice of
- * the node doesn't do it: Usbd only re-offers unrecognized devices through
- * UsbdTitleDriverResetAllUnrecognizedPorts. */
-__attribute__((used)) volatile u32 xa_boot_grab = 1; /* 0 = never grab (xbdm-writable) */
-
-static void rescan_on_usbd_dpc(void *context) /* xa_usbd_run: on Usbd's DPC */
-{
-	pResetAllUnrecognized(context);
-}
-
-/* The first parked device, if any. They can't be told apart here: UsbdGetDeviceDescriptor
- * ignores the node and returns the descriptor of the device its USB controller enumerated
- * last (only right inside AddDevice). So the rescan runs for any parked device; the ones
- * that aren't ours stay unrecognized. */
-static void *find_unrecognized_device(void)
-{
-	for (int i = 0; i < K_UNRECOGNIZED_COUNT; i++) {
-		void *node = *(void *volatile *)(K_UNRECOGNIZED + i * 8);
-
-		if (node)
-			return node;
-	}
-	return NULL;
-}
-
-/* until the running title has changed since we loaded and then stayed the same for
- * TITLE_SETTLE_MS (or TITLE_WAIT_MS passed), or the adapter turned up by itself */
-static void wait_for_title_switch(void)
-{
-	HANDLE title = pExecutableModule ? *pExecutableModule : 0;
-	unsigned int ms, stable = 0;
-	bool switched = false;
-
-	for (ms = 0; ms < TITLE_WAIT_MS && !g_usb.node; ms += 100) {
-		HANDLE now = pExecutableModule ? *pExecutableModule : 0;
-
-		if (now != title) {
-			title = now;
-			switched = true;
-			stable = 0;
-		} else if ((stable += 100) >= TITLE_SETTLE_MS && (switched || !pExecutableModule)) {
-			break;
-		}
-		wait_ms(100);
-	}
-	xa_log("xa: title %s after %u ms\n", switched ? "switched and settled" : "unchanged", ms);
-}
-
-static void grab_present_adapter(void)
-{
-	volatile s32 *done = (volatile s32 *)(g_rescan_ctx + RESCAN_EVENT + 4); /* SignalState */
-	u32 matches = g_xa.match_calls;
-	void *node = find_unrecognized_device();
-	unsigned int ms;
-
-	if (!node) {
-		xa_log("xa: no device waiting in the unrecognized list\n");
-		return;
-	}
-	if (!pResetAllUnrecognized) {
-		xa_log("xa: adapter present (node %08x), but no rescan routine: re-plug it\n",
-		       (u32)node);
-		return;
-	}
-	memset(g_rescan_ctx, 0, sizeof(g_rescan_ctx));
-	KeInitializeEvent((KEVENT *)(g_rescan_ctx + RESCAN_EVENT), 0 /* notification */, 0);
-	BARRIER();
-	xa_log("xa: unrecognized device present (node %08x): asking Usbd to offer it again\n",
-	       (u32)node);
-	xa_usbd_run(rescan_on_usbd_dpc, g_rescan_ctx);
-	for (ms = 0; ms < RESCAN_WAIT_MS && !g_usb.node; ms += 10)
-		wait_ms(10);
-	xa_log("xa: rescan %s after %u ms, match calls +%u, adapter %s\n",
-	       *done ? "done" : "still running", ms, g_xa.match_calls - matches,
-	       g_usb.node ? "claimed" : "not offered: re-plug it");
-}
+/* No boot grab on 9199: see the note at K_DRIVER_LIST. An adapter that was plugged in before
+ * this plugin linked its class driver has to be re-plugged once. */
 
 /* the calling thread's KTHREAD: PCR (r13) + 0x100 */
 static u8 *current_kthread(void)
@@ -965,15 +882,9 @@ BODY u32 XaThreadC(void *context)
 			wait_ms(1000);
 	}
 
-	/* the class driver is linked (start()'s DPC); if the adapter is already plugged in,
-	 * grab it without a replug, once the title switch that follows our load is over (the
-	 * switch resets unrecognized USB ports itself, and a rescan overlapping it can hang the
-	 * console) */
-	if (xa_boot_grab) {
-		wait_for_title_switch();
-		if (!g_usb.node)
-			grab_present_adapter();
-	}
+	/* the class driver is linked by start()'s DPC; the adapter is claimed when it is
+	 * (re-)plugged. There is no rescan of devices parked before we loaded (see K_DRIVER_LIST). */
+	xa_log("xa: waiting for an adapter (re-plug it if it was plugged in before boot)\n");
 
 	for (;;) {
 		void *node;
@@ -1061,23 +972,25 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete) ||
 	    !resolve(krnl, ORD_UsbdGetDeviceDescriptor, &pUsbdGetDeviceDescriptor))
 		return;
-	/* optional (boot grab): only the 17559 routine we analysed */
-	{
-		void *p = 0;
-
-		XexGetProcedureAddress(krnl, ORD_UsbdTitleDriverResetAllUnrecognizedPorts, &p);
-		if ((u32)p == 0x800D9BB8 && ((u32 *)p)[0] == 0x7D8802A6 && ((u32 *)p)[1] == 0x4803300D)
-			pResetAllUnrecognized = p;
-		p = 0;
-		XexGetProcedureAddress(krnl, ORD_XexExecutableModuleHandle, &p);
-		pExecutableModule = p;
-	}
-
-	/* the class-driver list, the wireless driver entry and Usbd's DPC as 17559 has them */
-	if (!check_code(0x800D6184, 0x3D60801B) || !check_code(0x800D618C, 0x3BCB8048) ||
-	    !check_code(K_WGC_DRIVER + 0x0C, 0x800F3400) ||
-	    *(volatile u16 *)K_USBD_TIMER_DPC != 0x0013)
+	/* The class-driver list walk, the wireless driver entry and Usbd's DPC as 9199 has them:
+	 * 0x800CD36C lis r11,0x8015 / 0x800CD374 addi r30,r11,-0x2518 (the list head) in the walk,
+	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
+	 * and Usbd's DPC set up (type 0x0013, the known routine). */
+	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
+	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE))
 		return;
+	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
+	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
+		g_xa.state = XA_CODE_MISMATCH;
+		g_xa.last_error = K_DRIVER_LIST;
+		return;
+	}
+	if (*(volatile u16 *)K_USBD_TIMER_DPC != 0x0013 ||
+	    *(volatile u32 *)(K_USBD_TIMER_DPC + 0x0C) != K_USBD_DPC_ROUTINE) {
+		g_xa.state = XA_CODE_MISMATCH;
+		g_xa.last_error = K_USBD_TIMER_DPC;
+		return;
+	}
 
 	ke_dpc.usbd_processor = *(volatile u8 *)(K_USBD_TIMER_DPC + 3);
 	xa_usbd_calls_init();

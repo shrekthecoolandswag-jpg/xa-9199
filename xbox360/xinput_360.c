@@ -10,21 +10,24 @@
 
 /* ordinals */
 #define ORD_XInputdReadState 486          /* xboxkrnl.exe */
-#define ORD_XamInputGetCapabilitiesEx 685 /* xam.xex */
+#define ORD_XamInputGetCapabilities 401   /* xam.xex (9199 has no ...GetCapabilitiesEx, ord 685) */
 #define ORD_XamInputSetState 402          /* xam.xex */
 
-/* XamUserBindDeviceCallback is not exported; retail 17559 address, checked before use.
- * prologue: 7c8b2378 7ca42b78 54ca063f 41820010 */
-#define ADDR_XamUserBind 0x816D9060
-static const u32 XAM_BIND_SIG[2] = { 0x7c8b2378, 0x7ca42b78 };
+/* XamUserBindDeviceCallback is not exported; retail 9199 address, checked before use.
+ * prologue: 7c8b2378 7ca42b78 54ca063f 41820010 (a disconnect flag in r6 picks unbind or bind) */
+#define ADDR_XamUserBind 0x818E2B50
+static const u32 XAM_BIND_SIG[4] = { 0x7c8b2378, 0x7ca42b78, 0x54ca063f, 0x41820010 };
 
-/* The kernel's table of XAM input callbacks (kernel 17559): XAM registers them at boot.
- * +0x0c is the Guide button, +0x10 XamUserBindDeviceCallback. The console's own
- * wireless driver (WgcWirelessOnPacketIn) calls the Guide entry, through 0x8012BB88,
- * with (device context, 0, 0) when Guide is released after a short press, from Usbd's
- * DPC. So it only queues the work and is safe from any context, unlike
- * XamInputSendXenonButtonPress, which opens the guide synchronously and can block its caller. */
-#define K_XAM_INPUT_CALLBACKS 0x80189ea0
+/* The kernel's XAM input callbacks (kernel 9199): XAM registers them at boot, each through
+ * its own export (ordinal 524 stores the Guide entry at 0x8014DB18, 525 the bind entry at
+ * 0x8014DB1C). Read as a table from 0x8014DB0C, +0x0c is the Guide button and +0x10
+ * XamUserBindDeviceCallback, the layout this code was written against. The console's own
+ * wireless driver calls the Guide entry, through the kernel's ordinal 632 (0x801037A8), with
+ * (0x1000000N, 0, 0) when Guide is released after a short press (a 0x7D0 ms timer separates
+ * the long press), from Usbd's DPC. So it only queues the work and is safe from any context,
+ * unlike XamInputSendXenonButtonPress, which opens the guide synchronously and can block its
+ * caller. */
+#define K_XAM_INPUT_CALLBACKS 0x8014db0c
 #define GUIDE_LONG_PRESS_MS 2000 /* held longer: the console's own power-menu path, not ours */
 #define GUIDE_DEBOUNCE_MS 700    /* the controller repeats its Guide message: one press, one call */
 
@@ -126,16 +129,16 @@ static volatile u32 xam_head, xam_tail;
 static volatile u32 xam_stop, xam_running;
 
 /* originals, reached through the trampolines */
-typedef long (*read_state_t)(u32 ctx, u32 *packet, struct xinput_gamepad *out, int *unk);
-typedef u32 (*caps_t)(u32 unk, u32 user, u32 flags, void *caps);
+typedef long (*read_state_t)(u32 ctx, u32 *packet, struct xinput_gamepad *out); /* 9199: three arguments */
+typedef u32 (*caps_t)(u32 user, u32 flags, void *caps); /* 9199: no leading unk argument */
 typedef u32 (*set_state_t)(u32 user, u32 flags, void *state, u8 amp, u8 freq, u8 off);
 
 static struct detour d_read, d_caps, d_set;
 
 /* thunks (thunks.s) */
 u32 XaXamThread(void *context);
-long XaReadStateHook(u32 ctx, u32 *packet, struct xinput_gamepad *out, int *unk);
-u32 XaCapsHook(u32 unk, u32 user, u32 flags, void *caps);
+long XaReadStateHook(u32 ctx, u32 *packet, struct xinput_gamepad *out);
+u32 XaCapsHook(u32 user, u32 flags, void *caps);
 u32 XaSetStateHook(u32 user, u32 flags, void *state, u8 amp, u8 freq, u8 off);
 
 #define HOOK __attribute__((used, noinline))
@@ -160,7 +163,7 @@ static struct xpad *pad_by_user(u32 user)
 
 /* ---- the hooks (C bodies behind the NV64 thunks) --------------------------------------- */
 
-HOOK long XaReadStateHookC(u32 ctx, u32 *packet, struct xinput_gamepad *out, int *unk)
+HOOK long XaReadStateHookC(u32 ctx, u32 *packet, struct xinput_gamepad *out)
 {
 	struct xpad *p = ctx >= CONTEXT_BASE ? pad_by_context(ctx) : NULL;
 
@@ -174,7 +177,7 @@ HOOK long XaReadStateHookC(u32 ctx, u32 *packet, struct xinput_gamepad *out, int
 		}
 	}
 	if (!p || !xa_xi_on[0])
-		return ((read_state_t)d_read.trampoline)(ctx, packet, out, unk);
+		return ((read_state_t)d_read.trampoline)(ctx, packet, out);
 	if (!out)
 		return ERROR_INVALID_PARAMETER;
 
@@ -182,16 +185,15 @@ HOOK long XaReadStateHookC(u32 ctx, u32 *packet, struct xinput_gamepad *out, int
 	*out = p->state;
 	if (packet)
 		*packet = ++p->packet;
-	if (unk)
-		*unk = 0;
+	/* 9199's XInputdReadState has no fourth argument: r6 is not ours to write through */
 	/* no XAM calls here: XAM holds its input lock while it polls us (the Guide button is
 	 * handled by the driver thread, see xa_xinput_update) */
 	return 0;
 }
 
-HOOK u32 XaCapsHookC(u32 unk, u32 user, u32 flags, void *caps)
+HOOK u32 XaCapsHookC(u32 user, u32 flags, void *caps)
 {
-	u32 status = ((caps_t)d_caps.trampoline)(unk, user, flags, caps);
+	u32 status = ((caps_t)d_caps.trampoline)(user, flags, caps);
 	struct xpad *p;
 	u8 *c = caps;
 
@@ -202,7 +204,8 @@ HOOK u32 XaCapsHookC(u32 unk, u32 user, u32 flags, void *caps)
 	if (!p)
 		return status;
 
-	/* XINPUT_CAPABILITIES_EX: Type, SubType, Flags (u16), then XINPUT_GAMEPAD */
+	/* XINPUT_CAPABILITIES: Type, SubType, Flags (u16), then XINPUT_GAMEPAD and the vibration
+	 * state. XAM's own path writes that first word as Type/SubType/Flags too. */
 	memset(c, 0, 4 + sizeof(struct xinput_gamepad) + 4);
 	c[0] = XI_DEVTYPE_GAMEPAD;
 	c[1] = XI_DEVSUBTYPE_GAMEPAD;
@@ -243,7 +246,7 @@ int xa_xinput_init(void)
 		return -XA_ENODEV;
 	}
 	XexGetProcedureAddress(krnl, ORD_XInputdReadState, &read_state);
-	XexGetProcedureAddress(xam, ORD_XamInputGetCapabilitiesEx, &caps);
+	XexGetProcedureAddress(xam, ORD_XamInputGetCapabilities, &caps);
 	XexGetProcedureAddress(xam, ORD_XamInputSetState, &set_state);
 	XexGetProcedureAddress(xam, ORD_XNotifyQueueUI, (void *)&pXNotifyQueueUI); /* optional */
 	if (!read_state || !caps || !set_state) {
@@ -251,9 +254,10 @@ int xa_xinput_init(void)
 		       (u32)set_state);
 		return -XA_ENODEV;
 	}
-	if (bind[0] != XAM_BIND_SIG[0] || bind[1] != XAM_BIND_SIG[1]) {
-		xa_log("xinput: XamUserBindDeviceCallback signature mismatch at %08x (%08x %08x)\n",
-		       (u32)bind, bind[0], bind[1]);
+	if (bind[0] != XAM_BIND_SIG[0] || bind[1] != XAM_BIND_SIG[1] || bind[2] != XAM_BIND_SIG[2] ||
+	    bind[3] != XAM_BIND_SIG[3]) {
+		xa_log("xinput: XamUserBindDeviceCallback signature mismatch at %08x (%08x %08x %08x %08x)\n",
+		       (u32)bind, bind[0], bind[1], bind[2], bind[3]);
 		return -XA_EINVAL;
 	}
 	pXamUserBind = (void *)bind;

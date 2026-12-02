@@ -1,0 +1,50 @@
+name: Build xa.xex (9199)
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld cmake ninja-build gawk python3-yaml
+
+      - name: Cache OpenXeChain sysroot
+        id: cache-oxc
+        uses: actions/cache@v4
+        with:
+          path: /opt/openxechain/sysroot
+          key: oxc-sysroot-v1
+
+      - name: Build OpenXeChain & synthxex-patched
+        if: steps.cache-oxc.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/openxechain
+          sudo chown -R $USER:$USER /opt/openxechain
+          U="https://github.com"
+          git clone --recursive "${U}/OpenXeChain/buildscript.git" /tmp/oxc
+          git clone "${U}/Jacckii/Xbox360-Series-Controllers-Bridge.git" /tmp/bridge
+          cd /tmp/oxc
+          sed -i 's|CPP="${PREFIX}/bin/clang-cpp"|CPP="${PREFIX}/bin/clang -E"|g' build-toolchain.sh
+          PREFIX=/opt/openxechain/sysroot PARALLEL=$(nproc) bash build-toolchain.sh
+          cp -r /tmp/oxc/synthxex /tmp/sx
+          cd /tmp/sx/src
+          python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
+          cd /tmp/sx
+          gcc -O2 -Iinclude $(find src include -name '*.c') -o /opt/openxechain/sysroot/bin/synthxex-patched
+
+      - name: Build xa.xex
+        run: |
+          cd xbox360
+          OXC=/opt/openxechain/sysroot bash build.sh
+
+      - name: Upload xa.xex artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xa-9199
+          path: xbox360/out/xa.xex
