@@ -316,7 +316,8 @@ static u32 find_bind(HANDLE krnl, HANDLE xam)
 
 /* a hook that freezes the console takes the unsaved log with it: save before and after
  * each one, with a pause so the next step is a separate event */
-#define HOOK_GAP_MS 1000
+/* Keep each hook checkpoint independently flushed, without a full second of idle time. */
+#define HOOK_GAP_MS 100
 
 static void checkpoint(const char *what)
 {
