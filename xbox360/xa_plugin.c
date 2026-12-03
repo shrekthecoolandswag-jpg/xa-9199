@@ -1002,8 +1002,8 @@ BODY u32 XaThreadC(void *context)
 		int err;
 
 		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
-		     ms += 1000) {
-			wait_ms(1000);
+		     ms += 250) {
+			wait_ms(250);
 		}
 		xa_log("xa: xinput setup result %d\n", err);
 		flush_log(true);
