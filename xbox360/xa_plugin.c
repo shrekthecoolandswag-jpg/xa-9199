@@ -577,19 +577,22 @@ static void rescan_boot_ports(void *arg)
 		for (u32 i = 0; i < count; i++) {
 			u32 slot = base + i * 16;
 			u8 flags = *(volatile u8 *)(slot + 8);
-			u32 args[9] = { slot, (flags >> 2) & 7, 0, 0, 0, 0, 0, 0, 0 };
+			u32 state = (flags >> 2) & 7;
 			u32 slot_hub = flags & 3;
+			u32 slot_index = *(volatile u8 *)(slot + 14);
+			u32 args[9] = { slot, state, 0, 0, 0, 0, 0, 0, 0 };
 
-			/* Bit 7 is the reset/disconnected marker; low 2 bits select this hub. */
-			if ((flags & 0x80) || slot_hub != c ||
+			/* In the 9199 mark-port routine, only state 4 is eligible.
+			 * AddPort records this slot's own index at +14. Ignore zero-filled
+			 * and uninitialized slots instead of replaying every port. */
+			if ((flags & 0x80) || slot_hub != c || state != 4 || slot_index != i ||
 			    (active & (1u << i)) || (live & (1u << i)))
 				continue;
-			/* Mirror 9199 UsbdResetDevice: mark this port state first, then
-			 * enqueue it with the same 3-bit state value from slot+8. */
+			/* Mirror 9199 UsbdResetDevice for a previously enumerated port. */
 			xa_kcall9(args, (void *)K_USBD_MARK_PORT);
 			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
 			queued++;
-			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
+			xa_log("usb: boot rescan queued hub %u port %u\\n", c, i);
 		}
 	}
 	xa_log("usb: boot rescan queued %u untracked port(s), reset %u retained adapter node(s), %u hub(s)\n",
