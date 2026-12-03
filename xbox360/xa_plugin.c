@@ -1301,7 +1301,7 @@ static void start(void)
 	    !check_code(0x800CE3F0 + 0x10, 0x3BE3FFCC) ||
 	    !check_code(0x800D1FD0, 0x392BBDB0) ||
 	    !check_code(0x800D1FEC, 0x396BFF88) ||
-	    !check_code(0x800CEABC, 0x996B0008))
+	    !check_code(0x800CEABC, 0x996A0008))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
