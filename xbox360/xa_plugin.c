@@ -99,6 +99,7 @@ struct ldr_entry {
 /* 9199 does not export the later ResetAllUnrecognizedPorts helper. We use its own
  * per-port state machine after identifying connected ports with no live device node. */
 #define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
+#define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
 #define K_USBD_FREE_NODE_HEAD 0x8014DAD4
 #define K_USBD_NODE_POOL 0x8017BDB0
@@ -506,7 +507,7 @@ static void rescan_boot_ports(void *arg)
 			node_flags = *(volatile u8 *)(node + 11);
 			if ((node_flags & 7) == 5)
 				continue;
-			node_hub = (node_flags >> 2) & 3;
+			node_hub = (*(volatile u8 *)(node + 8) >> 6) & 3;
 			node_port = *(volatile u8 *)(node + 13);
 			if (node_hub == c && node_port < count)
 				live |= 1u << node_port;
@@ -515,13 +516,16 @@ static void rescan_boot_ports(void *arg)
 		for (u32 i = 0; i < count; i++) {
 			u32 slot = base + i * 16;
 			u8 flags = *(volatile u8 *)(slot + 8);
-			u32 args[9] = { slot, 0, 0, 0, 0, 0, 0, 0, 0 };
+			u32 args[9] = { slot, (flags >> 2) & 7, 0, 0, 0, 0, 0, 0, 0 };
 			u32 slot_hub = (flags >> 6) & 3;
 
 			/* Bit 7 is disconnected; bits 6..7 encode the root-hub index. */
 			if ((flags & 0x80) || slot_hub != c ||
 			    (active & (1u << i)) || (live & (1u << i)))
 				continue;
+			/* Mirror 9199 UsbdResetDevice: mark this port state first, then
+			 * enqueue it with the same 3-bit state value from slot+8. */
+			xa_kcall9(args, (void *)K_USBD_MARK_PORT);
 			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
 			queued++;
 			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
@@ -1302,6 +1306,7 @@ static void start(void)
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
 	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
 	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE) ||
+	    !check_code(K_USBD_MARK_PORT, 0x7D8802A6) ||
 	    !check_code(K_USBD_ADD_PORT, 0x7D8802A6) ||
 	    !check_code(K_USBD_ADD_PORT + 0x18, 0x396BDCD0) ||
 	    !check_code(K_USBD_ADD_PORT + 0x1C, 0x554A173A) ||
