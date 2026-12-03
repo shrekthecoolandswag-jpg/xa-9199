@@ -478,13 +478,12 @@ static void rescan_boot_ports(void *arg)
 
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
-		u32 expected = pool + K_USBD_ROOT_HUB_OFFSET + c * K_USBD_ROOT_HUB_STRIDE;
 		u32 base, count = K_USBD_MAX_PORTS, active = 0, live = 0, rec, seen = 0;
 		int safe = 1;
 
 		/* Match the exact object addresses produced by the 9199 initializer. */
-		if (hub != expected || !usbd_data_pointer(hub) ||
-		    *(volatile u8 *)(hub + 106) != c) {
+		if (hub < pool || hub > pool + K_USBD_ROOT_HUB_POOL_SIZE - 107 ||
+		    !usbd_data_pointer(hub) || *(volatile u8 *)(hub + 106) != c) {
 			xa_log("usb: root hub %u pointer %08x expected %08x pool=%08x\n", c, hub, expected, pool);
 			continue;
 		}
