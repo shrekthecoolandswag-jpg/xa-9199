@@ -24,8 +24,8 @@
 #define GIP_PKT_COALESCE_COUNT 5
 #define GIP_CHUNK_BUF_MAX_LENGTH 0xffff
 
-/* xbdm-writable: 0 = auto, 1 = mask 0f/triggers 0, 2 = mask 03, 3 = mask 0c, 9 = old packet */
-__attribute__((used)) volatile u32 xa_rumble_variant = 9;
+/* xbdm-writable: 0 = auto, 1 = mask 0f/triggers 0, 2 = mask 03, 3 = mask 0c, 9 = trigger-strength packet */
+__attribute__((used)) volatile u32 xa_rumble_variant = 0;
 
 #define GIP_STATUS_CONNECTED BIT(7)
 #define GIP_VKEY_LEFT_WIN 0x5b
@@ -544,9 +544,9 @@ static int auth_rx(struct gip_client *gc, const u8 *data, u32 len)
 static int start_gamepad(struct gip_client *gc)
 {
 	static const u8 power_on[1] = { 0x00 };
-	/* Linux xpad sends this immediately after power-on for 045e:02ea pads.
-	 * It restores GIP mode on controllers previously used over Bluetooth. */
-	static const u8 one_s_init[15] = { 0x06 };
+	/* Raw five-byte GIP init packet required by 045e:02ea after Bluetooth use.
+	 * Send it verbatim: its 0x0f length byte is part of this device-specific packet. */
+	static const u8 one_s_init[] = { GIP_CMD_POWER, GIP_OPT_INTERNAL, 0x00, 0x0f, 0x06 };
 	static const u8 led_on[3] = { 0x00, 0x01, GIP_LED_BRIGHTNESS_DEFAULT };
 	/* all motors off; also required by some gamepads before they send input */
 	static const u8 rumble_stop[9] = { 0x00, 0x0f, 0, 0, 0, 0, 0xff, 0x00, 0xeb };
@@ -554,7 +554,7 @@ static int start_gamepad(struct gip_client *gc)
 
 	err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, power_on, sizeof(power_on));
 	if (!err && gc->vendor == 0x045e && gc->product == 0x02ea)
-		err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, one_s_init, sizeof(one_s_init));
+		err = xa_dongle_send(gc->xc, one_s_init, sizeof(one_s_init), XA_DONGLE_QUEUE_DATA);
 	if (!err)
 		err = send_cmd(gc, GIP_CMD_LED, GIP_OPT_INTERNAL, led_on, sizeof(led_on));
 	if (!err) {
@@ -675,10 +675,10 @@ void gip_poll(struct gip_client *gc)
 
 	/* Select the rumble packet layout; 0 chooses automatically. */
 	u32 v = xa_rumble_variant;
-	bool no_triggers = (gc->product == 0x02EA);
+	bool one_s = (gc->vendor == 0x045e && gc->product == 0x02EA);
 
 	if (v == 0)
-		v = no_triggers ? 1 : 9;
+		v = one_s ? 1 : 9;
 	pkt[0] = 0x00;
 	pkt[1] = (v == 2) ? 0x03 : (v == 3) ? 0x0c : 0x0f;
 	pkt[2] = (v == 9) ? gc->rumble[2] : 0;

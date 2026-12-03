@@ -848,7 +848,7 @@ static void rumble_test(struct gip_client *gc, int slot)
 		since[slot] = now;
 		phase[slot] = 2;
 		xa_log("rumble test: pad %d buzz on\n", slot);
-		gip_set_rumble(gc, 60, 60, 60, 60);
+		gip_set_rumble(gc, 60, 60, 0, 0);
 	} else if (phase[slot] == 2 || phase[slot] == 3) {
 		if (now - since[slot] >= TEST_BUZZ_MS) {
 			phase[slot] = 4;
@@ -856,7 +856,7 @@ static void rumble_test(struct gip_client *gc, int slot)
 			gip_set_rumble(gc, 0, 0, 0, 0);
 			return;
 		}
-		gip_set_rumble(gc, 60, 60, 60, 60); /* a game's value must not cut the test short */
+		gip_set_rumble(gc, 60, 60, 0, 0); /* a game's value must not cut the test short */
 		if (phase[slot] == 2 && now - since[slot] >= 500) {
 			phase[slot] = 3;
 			xa_log("rumble test: queued %u (0 = not queued), usb out done %u status %08x, encryption %u\n",
@@ -940,7 +940,7 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 			/* a rumble the console asked for, forwarded to the controller */
 			p = gc->user;
 			if (p && xa_xinput_take_rumble((int)(p - g_xa.pads), &left, &right))
-				gip_set_rumble(gc, left, right, left, right);
+				gip_set_rumble(gc, left, right, 0, 0);
 			if (p)
 				rumble_test(gc, (int)(p - g_xa.pads));
 			gip_poll(gc);
@@ -994,15 +994,22 @@ BODY u32 XaThreadC(void *context)
 	if (XA_STAGE >= 6) {
 		xa_log("xa: hooks go in after %u s\n", HOOK_DELAY_MS / 1000);
 		flush_log(true);
-		wait_ms(HOOK_DELAY_MS);
+		/* Show the startup notification as soon as XAM can accept it; hook installation
+		 * remains behind the full dashboard safety delay. */
+		for (unsigned int ms = 0; ms < HOOK_DELAY_MS; ms += 250) {
+			xa_xinput_notify_startup();
+			wait_ms(250);
+		}
 	}
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	{
 		int err;
 
 		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
-		     ms += 1000)
+		     ms += 1000) {
+			xa_xinput_notify_startup();
 			wait_ms(1000);
+		}
 		xa_log("xa: xinput setup result %d\n", err);
 		flush_log(true);
 	}

@@ -13,6 +13,9 @@
 #include "../core/compat.h"
 #include "../core/gip.h"
 
+/* queue the starting popup as soon as XAM is available, without waiting for input hooks */
+int xa_xinput_notify_startup(void);
+
 /* resolve the hooked functions and install the hooks; 0 or a negative error */
 int xa_xinput_init(void);
 

@@ -129,6 +129,7 @@ static int (*pXamUserBind)(u32 controller_id, u32 context, u8 category, int disc
 			   u8 *user_index);
 static void (*pGuideCallback)(u32 context, u32 zero1, u32 zero2);
 static void (*pXNotifyQueueUI)(u32 type, u32 user, u32 areas, const u16 *text, void *context);
+static bool startup_notify_sent;
 static volatile u32 xam_queue[XAM_QUEUE]; /* (request << 8) | slot */
 static volatile u32 xam_head, xam_tail;
 static volatile u32 xam_stop, xam_running;
@@ -523,7 +524,7 @@ static void do_notify(int msg)
 /* Experiment for 9199: popups asked for from the system XAM thread never appeared, so ask
  * from a short-lived thread created without the system-thread flag (0x2). It enters
  * through the XAM thread's thunk, with context = message + 1. */
-static void show_notify(int msg)
+static int show_notify(int msg)
 {
 	HANDLE thread;
 	u32 tid;
@@ -531,8 +532,30 @@ static void show_notify(int msg)
 				     (void *)(msg + 1), 0);
 
 	xa_log("xinput: popup thread for message %d: status %08x\n", msg, st);
-	if (!(st >> 31))
-		NtClose(thread);
+	if (st >> 31)
+		return (int)st;
+	NtClose(thread);
+	return 0;
+}
+
+/* This only needs XAM's notification export, not the later input-bind callback. */
+int xa_xinput_notify_startup(void)
+{
+	HANDLE xam;
+	int err;
+
+	if (startup_notify_sent)
+		return 0;
+	if (XexGetModuleHandle("xam.xex", &xam) < 0)
+		return -XA_ENODEV;
+	if (!pXNotifyQueueUI)
+		XexGetProcedureAddress(xam, ORD_XNotifyQueueUI, (void *)&pXNotifyQueueUI);
+	if (!pXNotifyQueueUI)
+		return -XA_ENODEV;
+	err = show_notify(XA_NOTIFY_STARTING);
+	if (!err)
+		startup_notify_sent = true;
+	return err;
 }
 
 /* the XAM thread: runs the driver thread's requests in order */
@@ -545,7 +568,7 @@ HOOK u32 XaXamThreadC(void *context)
 	}
 	xam_running = 1;
 	xa_log("xinput: XAM thread running, XNotifyQueueUI %08x\n", (u32)pXNotifyQueueUI);
-	show_notify(XA_NOTIFY_STARTING); /* at boot this is while the other plugins still load */
+	xa_xinput_notify_startup(); /* fallback if XAM was not ready during the early retry */
 	while (!xam_stop) {
 		while (xam_tail != xam_head) {
 			u32 r = xam_queue[xam_tail % XAM_QUEUE];
