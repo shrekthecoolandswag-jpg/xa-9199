@@ -497,7 +497,8 @@ static void rescan_boot_ports(void *arg)
 		/* Recognised devices still own a live node. This is what protects the
 		 * launch.ini flash drive even if its port record is between callbacks. */
 		for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-			u32 node, index, address, desc;
+			u32 node, address, mapped;
+			const u8 *desc;
 			u8 node_port;
 
 			if (free_nodes & (1u << n))
@@ -510,8 +511,8 @@ static void rescan_boot_ports(void *arg)
 				continue;
 			live |= 1u << node_port;
 
-			desc = (u32)pUsbdGetDeviceDescriptor((void *)node);
-			if (!kernel_pointer(desc))
+			desc = (const u8 *)pUsbdGetDeviceDescriptor((void *)node);
+			if (!kernel_pointer((u32)desc))
 				continue;
 			if (desc[0] < 18 || desc[1] != 1)
 				continue;
@@ -528,8 +529,8 @@ static void rescan_boot_ports(void *arg)
 					continue;
 			}
 			address = *(volatile u8 *)(node + 10);
-			index = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-			if (index != node) {
+			mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+			if (mapped != node) {
 				usbd.reset_device((void *)node, 1);
 				reset_nodes++;
 				xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
