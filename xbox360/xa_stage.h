@@ -12,5 +12,5 @@
  */
 #pragma once
 #ifndef XA_STAGE
-#define XA_STAGE 2.
+#define XA_STAGE 3.
 #endif
