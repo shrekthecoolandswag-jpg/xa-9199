@@ -392,23 +392,21 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 }
 
 
-/* 9199 boot-device recovery. The root-hub node has:
- *   +64 port-slot array, +72 its end, +76 pending port-record list,
- *   +48 the current per-hub state context.
- * Port records store their slot index at +13 and link to the next at +0.
+/* 9199 boot-device recovery. Kernel layouts verified from retail 9199 instructions:
+ * root-hub table 8014DCD0; root node +64 port slots, +68 free port-record list,
+ * +72 end of slot array, +76 pending port-record list, +48 current port record.
+ * Port records are linked at +0 and store their slot index at +13.
  *
- * The 16 device nodes are 120 bytes each at 0x8017BDB0; the free-list head is
- * 0x8014DAD4 and the link is node+4. A successful device remains allocated in
- * this pool. A class-driver rejection clears its address-map entry and returns
- * the node to the free list. The physical port slot is not marked disconnected:
- * only the real disconnect path (800CEA20) sets bit 7 of slot+8.
+ * Device nodes: 16 entries, 120 bytes each at 8017BDB0; free-list head 8014DAD4,
+ * next pointer at node+4. The root-hub index is bits 2..3 of node+11 and the
+ * port index is node+13. Port slots are 16 bytes; their hub index is bits 6..7
+ * of slot+8 and bit 7 is also the kernel's disconnected marker (800CEA20).
  *
- * Therefore: leave pending/current records alone; leave any port with a live node
- * alone; for a still-connected slot with neither, call 800CE548. This is the
- * kernel's own per-port re-enumeration setup path (also reached by UsbdResetDevice).
- * It allocates a port record and schedules 800CE3F0 -> PORT_RESET -> 800DE328.
- * If the rejected node is still allocated, match the adapter descriptor and use
- * the exported UsbdResetDevice instead. Run only on Usbd's DPC. */
+ * A failed class-driver selection clears the USB address mapping and returns its
+ * node to the free pool. Its physical port slot remains connected but has no
+ * active/current port record. Calling 800CE548 with that slot allocates a native
+ * port record and queues the kernel's normal per-port state machine. Do this on
+ * Usbd's DPC, and leave all slots belonging to live nodes or active records alone. */
 static int kernel_pointer(u32 p)
 {
 	return p >= 0x80000000 && p < 0x82000000;
@@ -443,13 +441,9 @@ static int node_pool_free_mask(u32 *out)
 
 static void rescan_boot_ports(void *arg)
 {
-	u32 queued = 0, reset_nodes = 0, hubs = 0, free_nodes;
+	u32 queued = 0, hubs = 0, free_nodes;
 
 	(void)arg;
-	if (g_usb.node && !g_usb.gone) {
-		xa_log("usb: adapter already claimed; boot rescan unnecessary\n");
-		return;
-	}
 	if (!node_pool_free_mask(&free_nodes)) {
 		xa_log("usb: node free list invalid; boot rescan skipped\n");
 		return;
@@ -458,7 +452,6 @@ static void rescan_boot_ports(void *arg)
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
 		u32 base, end, count, active = 0, live = 0, rec, seen = 0;
-		u32 ctx;
 		int safe = 1;
 
 		if (!kernel_pointer(hub))
@@ -473,9 +466,9 @@ static void rescan_boot_ports(void *arg)
 			continue;
 		hubs++;
 
-		/* Mark ports currently queued for, or being serviced by, the hub. */
+		/* Pending records are linked from hub+76; the current record is hub+48. */
 		rec = *(volatile u32 *)(hub + 76);
-		while (rec && rec != hub + 104 && seen++ < K_USBD_MAX_PORT_RECORDS) {
+		while (rec && seen++ < K_USBD_MAX_PORT_RECORDS) {
 			u32 index;
 
 			if (!kernel_pointer(rec)) {
@@ -487,72 +480,39 @@ static void rescan_boot_ports(void *arg)
 				active |= 1u << index;
 			rec = *(volatile u32 *)rec;
 		}
-		if (!safe || (rec && rec != hub + 104)) {
-			xa_log("usb: hub %u port-record list invalid; skipping\n", c);
+		if (!safe || rec) {
+			xa_log("usb: hub %u pending-port list invalid; skipping\n", c);
 			continue;
 		}
+		rec = *(volatile u32 *)(hub + 48);
+		if (kernel_pointer(rec)) {
+			u32 index = *(volatile u8 *)(rec + 13);
 
-		ctx = *(volatile u32 *)(hub + 48);
-		if (kernel_pointer(ctx) && *(volatile u32 *)ctx == hub) {
-			u32 current = *(volatile u32 *)(ctx + 4);
-
-			if (kernel_pointer(current) && current != hub + 104) {
-				u32 index = *(volatile u8 *)(current + 13);
-
-				if (index < count)
-					active |= 1u << index;
-			}
+			if (index < count)
+				active |= 1u << index;
 		}
 
-		/* Recognised devices still own a live node. This is what protects the
-		 * launch.ini flash drive even if its port record is between callbacks. */
+		/* Protect every device still allocated in the kernel node pool. */
 		for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-			u32 node;
-			const u8 *desc;
-			u8 node_port;
+			u32 node, node_hub, node_port;
 
 			if (free_nodes & (1u << n))
 				continue;
 			node = K_USBD_NODE_POOL + n * K_USBD_NODE_SIZE;
-			/* UsbdResetDevice special-cases node type 5 (the root-hub
-			 * node); it has no child-port index in this table. */
-			if ((*(volatile u8 *)(node + 11) & 7) == 5 ||
-			    (*(volatile u8 *)(node + 8) & 3) != c)
-				continue;
+			node_hub = (*(volatile u8 *)(node + 11) >> 2) & 3;
 			node_port = *(volatile u8 *)(node + 13);
-			if (node_port >= count)
-				continue;
-			live |= 1u << node_port;
-
-			desc = (const u8 *)pUsbdGetDeviceDescriptor((void *)node);
-			if (!kernel_pointer((u32)desc))
-				continue;
-			if (desc[0] < 18 || desc[1] != 1)
-				continue;
-			if ((u16)(desc[8] | (desc[9] << 8)) != ADAPTER_VID)
-				continue;
-			{
-				u16 pid = (u16)(desc[10] | (desc[11] << 8));
-				int match = 0;
-
-				for (u32 a = 0; a < ARRAY_SIZE(adapters); a++)
-					if (adapters[a].pid == pid)
-						match = 1;
-				if (!match)
-					continue;
-			}
-			usbd.reset_device((void *)node, 1);
-			reset_nodes++;
-			xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
+			if (node_hub == c && node_port < count)
+				live |= 1u << node_port;
 		}
 
 		for (u32 i = 0; i < count; i++) {
 			u32 slot = base + i * 16;
 			u8 flags = *(volatile u8 *)(slot + 8);
-			u32 args[9] = { slot, 1, 0, 0, 0, 0, 0, 0, 0 };
+			u32 args[9] = { slot, 0, 0, 0, 0, 0, 0, 0, 0 };
+			u32 slot_hub = (flags >> 6) & 3;
 
-			/* Bit 7 means disconnected; low two bits select this root hub. */
-			if ((flags & 0x80) || (flags & 3) != c ||
+			/* Bit 7 is the disconnect marker; bits 6..7 select the hub. */
+			if ((flags & 0x80) || slot_hub != c ||
 			    (active & (1u << i)) || (live & (1u << i)))
 				continue;
 			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
@@ -560,8 +520,8 @@ static void rescan_boot_ports(void *arg)
 			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
 		}
 	}
-	xa_log("usb: boot rescan queued %u port(s), reset %u retained adapter node(s), %u hub(s)\n",
-	       queued, reset_nodes, hubs);
+	xa_log("usb: boot rescan queued %u untracked connected port(s) across %u hub(s)\n",
+	       queued, hubs);
 }
 
 /* ---- controllers --------------------------------------------------------------------------- */
