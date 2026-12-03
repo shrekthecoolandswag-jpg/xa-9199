@@ -459,11 +459,11 @@ static void rescan_boot_ports(void *arg)
 
 	(void)arg;
 	if (!kernel_pointer(pool) || pool > 0x8C000000 - K_USBD_ROOT_HUB_POOL_SIZE) {
-		xa_log("usb: root-hub pool invalid %08x; boot rescan skipped\\n", pool);
+		xa_log("usb: root-hub pool invalid %08x; boot rescan skipped\n", pool);
 		return;
 	}
 	if (!node_pool_free_mask(&free_nodes)) {
-		xa_log("usb: node free list invalid; boot rescan skipped\\n");
+		xa_log("usb: node free list invalid; boot rescan skipped\n");
 		return;
 	}
 
@@ -475,7 +475,7 @@ static void rescan_boot_ports(void *arg)
 
 		/* The 9199 initializer publishes exactly these four pool objects. */
 		if (hub != expected) {
-			xa_log("usb: root hub %u pointer %08x expected %08x\\n", c, hub, expected);
+			xa_log("usb: root hub %u pointer %08x expected %08x\n", c, hub, expected);
 			continue;
 		}
 		base = *(volatile u32 *)(hub + 64);
@@ -483,12 +483,12 @@ static void rescan_boot_ports(void *arg)
 		if (!usbd_data_pointer(base) || !usbd_data_pointer(end) ||
 		    kernel_pointer(base) != kernel_pointer(end) ||
 		    end <= base || ((end - base) & 15)) {
-			xa_log("usb: root hub %u bounds invalid base=%08x end=%08x\\n", c, base, end);
+			xa_log("usb: root hub %u bounds invalid base=%08x end=%08x\n", c, base, end);
 			continue;
 		}
 		count = (end - base) >> 4;
 		if (!count || count > K_USBD_MAX_PORTS) {
-			xa_log("usb: root hub %u port count invalid %u\\n", c, count);
+			xa_log("usb: root hub %u port count invalid %u\n", c, count);
 			continue;
 		}
 		hubs++;
