@@ -24,6 +24,9 @@
 #define GIP_PKT_COALESCE_COUNT 5
 #define GIP_CHUNK_BUF_MAX_LENGTH 0xffff
 
+/* xbdm-writable: 0 = auto, 1 = mask 0f/triggers 0, 2 = mask 03, 3 = mask 0c, 9 = old packet */
+__attribute__((used)) volatile u32 xa_rumble_variant;
+
 #define GIP_STATUS_CONNECTED BIT(7)
 #define GIP_VKEY_LEFT_WIN 0x5b
 #define GIP_LED_BRIGHTNESS_DEFAULT 20
@@ -665,11 +668,16 @@ void gip_poll(struct gip_client *gc)
 	if (now < gc->rumble_last + GIP_GP_RUMBLE_DELAY_MS)
 		return;
 
-	/* all four motors, the values, then duration, delay, repeat (as xone) */
+	/* Select the rumble packet layout; 0 chooses automatically. */
+	u32 v = xa_rumble_variant;
+	bool no_triggers = (gc->product == 0x02EA); /* One S (1708) has no impulse triggers */
+
+	if (v == 0)
+		v = no_triggers ? 1 : 9;
 	pkt[0] = 0x00;
-	pkt[1] = 0x0f;
-	pkt[2] = gc->rumble[2];
-	pkt[3] = gc->rumble[3];
+	pkt[1] = (v == 2) ? 0x03 : (v == 3) ? 0x0c : 0x0f;
+	pkt[2] = (v == 9) ? gc->rumble[2] : 0;
+	pkt[3] = (v == 9) ? gc->rumble[3] : 0;
 	pkt[4] = gc->rumble[0];
 	pkt[5] = gc->rumble[1];
 	pkt[6] = 0xff;
