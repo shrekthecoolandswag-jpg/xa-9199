@@ -831,6 +831,41 @@ static void drain_rx(void)
 	g_xa.rx_errors = xa_rx_errors + xa_rx_dropped;
 }
 
+/* Diagnostic: one 1.5 s buzz, 3 s after a controller is first seen in a slot, with no game
+ * involved. Felt: the radio path and the controller handle our rumble packet. */
+#define TEST_WAIT_MS 3000
+#define TEST_BUZZ_MS 1500
+static void rumble_test(struct gip_client *gc, int slot)
+{
+	static u64 since[4];
+	static u8 phase[4]; /* 0 new, 1 waiting, 2 buzzing, 3 reported, 4 done */
+	u64 now = xa_now_ms();
+
+	if (phase[slot] == 0) {
+		since[slot] = now;
+		phase[slot] = 1;
+	} else if (phase[slot] == 1 && now - since[slot] >= TEST_WAIT_MS) {
+		since[slot] = now;
+		phase[slot] = 2;
+		xa_log("rumble test: pad %d buzz on\n", slot);
+		gip_set_rumble(gc, 60, 60, 60, 60);
+	} else if (phase[slot] == 2 || phase[slot] == 3) {
+		if (now - since[slot] >= TEST_BUZZ_MS) {
+			phase[slot] = 4;
+			xa_log("rumble test: pad %d buzz off\n", slot);
+			gip_set_rumble(gc, 0, 0, 0, 0);
+			return;
+		}
+		gip_set_rumble(gc, 60, 60, 60, 60); /* a game's value must not cut the test short */
+		if (phase[slot] == 2 && now - since[slot] >= 500) {
+			phase[slot] = 3;
+			xa_log("rumble test: queued %u (0 = not queued), usb out done %u status %08x, encryption %u\n",
+			       (u32)gc->rumble_sent[0], (u32)g_usb.bulk_out.done,
+			       (u32)g_usb.bulk_out.status, (u32)gc->xc->encryption_enabled);
+		}
+	}
+}
+
 static void run_adapter(const u8 *fw, u32 fw_len)
 {
 	int err;
@@ -906,6 +941,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 			p = gc->user;
 			if (p && xa_xinput_take_rumble((int)(p - g_xa.pads), &left, &right))
 				gip_set_rumble(gc, left, right, left, right);
+			if (p)
+				rumble_test(gc, (int)(p - g_xa.pads));
 			gip_poll(gc);
 		}
 		service_commands();
