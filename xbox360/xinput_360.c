@@ -5,6 +5,7 @@
 #include "../core/platform.h"
 #include "detour.h"
 #include "xinput_360.h"
+#include "xa_stage.h"
 
 #define BARRIER() __asm__ __volatile__("lwsync" ::: "memory")
 
@@ -114,7 +115,8 @@ static struct xpad g_xpad[4];
 #ifndef XA_HOOK_SET
 #define XA_HOOK_SET 0
 #endif
-__attribute__((used)) volatile u32 xa_xi_on[3] = { 1, XA_HOOK_CAPS, XA_HOOK_SET };
+__attribute__((used)) volatile u32 xa_xi_on[3] = { XA_STAGE >= 6, XA_STAGE >= 6 ? XA_HOOK_CAPS : 0,
+								  XA_STAGE >= 6 ? XA_HOOK_SET : 0 };
 __attribute__((used)) volatile u32 xa_xi_calls[3];                  /* read, caps, set */
 __attribute__((used)) volatile u32 xa_xi_read_ctx[4];              /* distinct read contexts seen */
 __attribute__((used)) volatile u32 xa_guide = 1;                   /* 0 = Guide does nothing */

@@ -20,6 +20,7 @@
 #include "../core/platform.h"
 #include "platform_360.h"
 #include "xinput_360.h"
+#include "xa_stage.h"
 
 #define BARRIER() __asm__ __volatile__("lwsync" ::: "memory")
 
@@ -869,6 +870,9 @@ BODY u32 XaThreadC(void *context)
 	(void)context;
 	xa_log("xa: driver thread started\n");
 	raise_priority();
+	if (XA_STAGE < 5)
+		for (;;)
+			wait_ms(1000);
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	for (unsigned int ms = 0; xa_xinput_init() == -XA_ENODEV && ms < BOOT_RETRY_MS; ms += 1000)
 		wait_ms(1000);
@@ -955,6 +959,8 @@ static void start(void)
 
 	g_xa.state = XA_STARTED;
 	g_xa.log_addr = (u32)&xa_log_ring;
+	if (XA_STAGE < 2)
+		return;
 	if (XexGetModuleHandle("xboxkrnl.exe", &krnl) < 0)
 		return;
 	XexGetModuleHandle(XA_NAME, &g_self); /* for self-unload */
@@ -993,6 +999,8 @@ static void start(void)
 	}
 
 	ke_dpc.usbd_processor = *(volatile u8 *)(K_USBD_TIMER_DPC + 3);
+	if (XA_STAGE < 3)
+		return;
 	xa_usbd_calls_init();
 
 	xa_log("xa: starting\n");
@@ -1004,6 +1012,8 @@ static void start(void)
 	g_driver.remove_device = XaRemoveDevice;
 	g_driver.match = XaMatch;
 
+	if (XA_STAGE < 4)
+		return;
 	/* link on Usbd's processor, serialised with Usbd itself */
 	ke_dpc.initialize(&g_link_dpc, (void *)XaLinkDpc, 0);
 	g_link_dpc.target_processor = ke_dpc.usbd_processor;
