@@ -99,12 +99,10 @@ struct ldr_entry {
 /* 9199 does not export the later ResetAllUnrecognizedPorts helper. We use its own
  * per-port state machine after identifying connected ports with no live device node. */
 #define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
-/* 9199 allocates one 0x11200-byte USB block and builds four root-hub
- * contexts at base+0x28C0+i*644 before publishing them in DCD0. */
+/* 9199 allocates a 0x11200-byte USB block; root-hub contexts are published
+ * from within this block in DCD0, with their hub index at +106. */
 #define K_USBD_ROOT_HUB_POOL 0x8015DB38
 #define K_USBD_ROOT_HUB_POOL_SIZE 0x11200
-#define K_USBD_ROOT_HUB_OFFSET 0x28C0
-#define K_USBD_ROOT_HUB_STRIDE 644
 #define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
 #define K_USBD_FREE_NODE_HEAD 0x8014DAD4
@@ -402,7 +400,8 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 
 /* 9199 boot-device recovery. These layouts and bitfields are taken from the
  * retail 9199 instructions, not a later kernel or a Linux driver:
- * - root-hub contexts are allocated at pool+0x28C0+i*644;
+ * - root-hub contexts live inside the allocation at K_USBD_ROOT_HUB_POOL; hub+106
+ *   records the index used to publish each context in DCD0;
  * - hub+64 is the 16-byte port-slot array base and hub+72 its end sentinel;
  * - hub+68 is the free port-record list, hub+76 the pending list, hub+48 the
  *   current record; records link at +0 and store their slot index at +13;
@@ -469,13 +468,13 @@ static void rescan_boot_ports(void *arg)
 
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
-		u32 expected = pool + K_USBD_ROOT_HUB_OFFSET + c * K_USBD_ROOT_HUB_STRIDE;
 		u32 base, end, count, active = 0, live = 0, rec, seen = 0;
 		int safe = 1;
 
-		/* The 9199 initializer publishes exactly these four pool objects. */
-		if (hub != expected) {
-			xa_log("usb: root hub %u pointer %08x expected %08x\n", c, hub, expected);
+		/* The hub is a pool object and its +106 byte is the DCD0 index. */
+		if (!kernel_pointer(hub) || hub < pool || hub > pool + K_USBD_ROOT_HUB_POOL_SIZE - 107 ||
+		    *(volatile u8 *)(hub + 106) != c) {
+			xa_log("usb: root hub %u pointer invalid %08x pool=%08x\n", c, hub, pool);
 			continue;
 		}
 		base = *(volatile u32 *)(hub + 64);
