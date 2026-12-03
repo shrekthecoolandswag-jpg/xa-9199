@@ -101,8 +101,10 @@ struct ldr_entry {
 #define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
 /* 9199 allocates a 0x11200-byte USB block; root-hub contexts are published
  * from within this block in DCD0, with their hub index at +106. */
-#define K_USBD_ROOT_HUB_POOL 0x8015DB38
+#define K_USBD_ROOT_HUB_POOL 0x8014DB38
 #define K_USBD_ROOT_HUB_POOL_SIZE 0x11200
+#define K_USBD_ROOT_HUB_OFFSET 0x28C0
+#define K_USBD_ROOT_HUB_STRIDE 644
 #define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
 #define K_USBD_FREE_NODE_HEAD 0x8014DAD4
@@ -400,11 +402,12 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 
 /* 9199 boot-device recovery. These layouts and bitfields are taken from the
  * retail 9199 instructions, not a later kernel or a Linux driver:
- * - root-hub contexts live inside the allocation at K_USBD_ROOT_HUB_POOL; hub+106
- *   records the index used to publish each context in DCD0;
- * - hub+64 is the 16-byte port-slot array base and hub+72 its end sentinel;
- * - hub+68 is the free port-record list, hub+76 the pending list, hub+48 the
- *   current record; records link at +0 and store their slot index at +13;
+ * - the allocation pointer is at 8014DB38; four root-hub contexts are at
+ *   pool+0x28C0+i*644 (the 9199 initializer's exact loop);
+ * - hub+106 selects its DCD0 table entry; hub+64 points to 32 16-byte port
+ *   slots (the kernel's port-walk limit is 32);
+ * - hub+68/+72 are the free-record head/tail, hub+76 the pending list, and
+ *   hub+48 the current record; records link at +0 and store slot index at +13;
  * - node+8 low 2 bits select the root hub; bits 2..4 are port state; bit 7 is
  *   the reset/disconnected marker. node+13 is the port index.
  * - node+11 low 3 bits are the node type; type 5 is the root-hub node.
@@ -468,26 +471,21 @@ static void rescan_boot_ports(void *arg)
 
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
-		u32 base, end, count, active = 0, live = 0, rec, seen = 0;
+		u32 expected = pool + K_USBD_ROOT_HUB_OFFSET + c * K_USBD_ROOT_HUB_STRIDE;
+		u32 base, count = K_USBD_MAX_PORTS, active = 0, live = 0, rec, seen = 0;
 		int safe = 1;
 
-		/* The hub is a pool object and its +106 byte is the DCD0 index. */
-		if (!kernel_pointer(hub) || hub < pool || hub > pool + K_USBD_ROOT_HUB_POOL_SIZE - 107 ||
+		/* Match the exact object addresses produced by the 9199 initializer. */
+		if (hub != expected || !kernel_pointer(hub) ||
 		    *(volatile u8 *)(hub + 106) != c) {
-			xa_log("usb: root hub %u pointer invalid %08x pool=%08x\n", c, hub, pool);
+			xa_log("usb: root hub %u pointer %08x expected %08x pool=%08x\n", c, hub, expected, pool);
 			continue;
 		}
 		base = *(volatile u32 *)(hub + 64);
-		end = *(volatile u32 *)(hub + 72);
-		if (!usbd_data_pointer(base) || !usbd_data_pointer(end) ||
-		    kernel_pointer(base) != kernel_pointer(end) ||
-		    end <= base || ((end - base) & 15)) {
-			xa_log("usb: root hub %u bounds invalid base=%08x end=%08x\n", c, base, end);
-			continue;
-		}
-		count = (end - base) >> 4;
-		if (!count || count > K_USBD_MAX_PORTS) {
-			xa_log("usb: root hub %u port count invalid %u\n", c, count);
+		if (!usbd_data_pointer(base) ||
+		    !usbd_data_pointer(base + count * 16 - 1) ||
+		    kernel_pointer(base) != kernel_pointer(base + count * 16 - 1)) {
+			xa_log("usb: root hub %u port slots invalid base=%08x count=%u\n", c, base, count);
 			continue;
 		}
 		hubs++;
