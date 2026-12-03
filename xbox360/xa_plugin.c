@@ -104,7 +104,6 @@ struct ldr_entry {
 #define K_USBD_NODE_POOL 0x8017BDB0
 #define K_USBD_NODE_SIZE 120
 #define K_USBD_NODE_COUNT 16
-#define K_USBD_ADDRESS_TABLE 0x8014DB40
 #define K_USBD_MAX_PORTS 32
 #define K_USBD_MAX_PORT_RECORDS 32
 #define ORD_UsbdGetDeviceDescriptor 759
@@ -447,6 +446,10 @@ static void rescan_boot_ports(void *arg)
 	u32 queued = 0, reset_nodes = 0, hubs = 0, free_nodes;
 
 	(void)arg;
+	if (g_usb.node && !g_usb.gone) {
+		xa_log("usb: adapter already claimed; boot rescan unnecessary\n");
+		return;
+	}
 	if (!node_pool_free_mask(&free_nodes)) {
 		xa_log("usb: node free list invalid; boot rescan skipped\n");
 		return;
@@ -504,7 +507,7 @@ static void rescan_boot_ports(void *arg)
 		/* Recognised devices still own a live node. This is what protects the
 		 * launch.ini flash drive even if its port record is between callbacks. */
 		for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-			u32 node, address, mapped;
+			u32 node;
 			const u8 *desc;
 			u8 node_port;
 
@@ -535,13 +538,9 @@ static void rescan_boot_ports(void *arg)
 				if (!match)
 					continue;
 			}
-			address = *(volatile u8 *)(node + 10);
-			mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-			if (mapped != node) {
-				usbd.reset_device((void *)node, 1);
-				reset_nodes++;
-				xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
-			}
+			usbd.reset_device((void *)node, 1);
+			reset_nodes++;
+			xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
 		}
 
 		for (u32 i = 0; i < count; i++) {
