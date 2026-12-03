@@ -484,7 +484,7 @@ static void rescan_boot_ports(void *arg)
 		/* Match the exact object addresses produced by the 9199 initializer. */
 		if (hub < pool || hub > pool + K_USBD_ROOT_HUB_POOL_SIZE - 107 ||
 		    !usbd_data_pointer(hub) || *(volatile u8 *)(hub + 106) != c) {
-			xa_log("usb: root hub %u pointer %08x expected %08x pool=%08x\n", c, hub, expected, pool);
+			xa_log("usb: root hub %u pointer %08x outside/invalid in pool %08x\n", c, hub, pool);
 			continue;
 		}
 		base = *(volatile u32 *)(hub + 64);
