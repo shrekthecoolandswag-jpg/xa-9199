@@ -994,12 +994,8 @@ BODY u32 XaThreadC(void *context)
 	if (XA_STAGE >= 6) {
 		xa_log("xa: hooks go in after %u s\n", HOOK_DELAY_MS / 1000);
 		flush_log(true);
-		/* Show the startup notification as soon as XAM can accept it; hook installation
-		 * remains behind the full dashboard safety delay. */
-		for (unsigned int ms = 0; ms < HOOK_DELAY_MS; ms += 250) {
-			xa_xinput_notify_startup();
-			wait_ms(250);
-		}
+		/* Keep all XAM interaction behind the dashboard safety delay. */
+		wait_ms(HOOK_DELAY_MS);
 	}
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	{
@@ -1007,7 +1003,6 @@ BODY u32 XaThreadC(void *context)
 
 		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
 		     ms += 1000) {
-			xa_xinput_notify_startup();
 			wait_ms(1000);
 		}
 		xa_log("xa: xinput setup result %d\n", err);
