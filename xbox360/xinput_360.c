@@ -278,8 +278,10 @@ int xa_xinput_init(void)
 		HANDLE thread;
 		u32 tid;
 
-		ExCreateThread(&thread, XAM_THREAD_STACK, &tid, 0, (void *)XaXamThread, 0,
-			       XAM_THREAD_FLAGS);
+		u32 st = (u32)ExCreateThread(&thread, XAM_THREAD_STACK, &tid, 0, (void *)XaXamThread,
+					     0, XAM_THREAD_FLAGS);
+
+		xa_log("xinput: XAM thread create status %08x\n", st);
 	}
 
 	if (xa_xi_on[0])
@@ -412,6 +414,7 @@ HOOK u32 XaXamThreadC(void *context)
 {
 	(void)context;
 	xam_running = 1;
+	xa_log("xinput: XAM thread running, XNotifyQueueUI %08x\n", (u32)pXNotifyQueueUI);
 	do_notify(XA_NOTIFY_STARTING); /* at boot this is while the other plugins still load */
 	while (!xam_stop) {
 		while (xam_tail != xam_head) {

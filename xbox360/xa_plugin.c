@@ -610,6 +610,71 @@ static int load_all_firmware(void)
 	return have;
 }
 
+/* ---- log file ------------------------------------------------------------------------------
+ * For consoles without a network: the log ring is copied to xa_log.txt next to xa.xex
+ * (else Apps\xadapter on a drive), rewritten whole whenever it has grown. Only the driver
+ * thread calls this. */
+#define LOG_FILE "xa_log.txt"
+#define LOG_PERIOD_MS 2000
+
+static bool write_log_at(const char *path, const u8 *text, u32 len)
+{
+	ANSI_STRING name = { (u16)strlen(path), (u16)(strlen(path) + 1), (char *)path };
+	OBJECT_ATTRIBUTES attrs = { 0, &name, OBJ_CASE_INSENSITIVE };
+	IO_STATUS_BLOCK io;
+	HANDLE file;
+	NTSTATUS st;
+	int64_t offset = 0;
+
+	/* GENERIC_WRITE | SYNCHRONIZE, FILE_SHARE_READ, FILE_OVERWRITE_IF,
+	 * FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE (see load_firmware_at for
+	 * why this goes through xa_kcall9) */
+	const u32 args[9] = { (u32)&file, 0x40100000, (u32)&attrs, (u32)&io, 0, 0x80, 1, 5, 0x60 };
+
+	st = xa_kcall9(args, (void *)NtCreateFile);
+	if ((s32)st < 0)
+		return false;
+	st = NtWriteFile(file, 0, 0, 0, &io, (void *)text, len, &offset);
+	NtClose(file);
+	return (s32)st >= 0;
+}
+
+static void flush_log(bool now)
+{
+	static u32 saved;
+	static u64 last;
+	u32 written = xa_log_ring.written, size = sizeof(xa_log_ring.text);
+	u32 len = written < size ? written : size;
+	char path[FIRMWARE_PATH_MAX];
+	bool ok = false;
+	u64 t = xa_now_ms();
+	u8 *copy;
+	int n;
+
+	if (written == saved || (!now && t - last < LOG_PERIOD_MS))
+		return;
+	last = t;
+	copy = malloc(len);
+	if (!copy)
+		return;
+	for (u32 i = 0; i < len; i++) /* oldest first */
+		copy[i] = (u8)xa_log_ring.text[(written - len + i) % size];
+
+	n = module_dir(path);
+	if (n > 0 && path_append(path, n, LOG_FILE) > 0)
+		ok = write_log_at(path, copy, len);
+	for (unsigned int i = 0; !ok && i < ARRAY_SIZE(firmware_roots); i++) {
+		n = path_append(path, 0, firmware_roots[i]);
+		if (n < 0 || (n = path_append(path, n, FIRMWARE_DIR)) < 0 ||
+		    path_append(path, n, LOG_FILE) < 0)
+			continue;
+		ok = write_log_at(path, copy, len);
+	}
+	free(copy);
+	if (ok)
+		saved = written;
+}
+
 /* xbdm commands, checked wherever the thread waits */
 static void wait_ms(unsigned int ms);
 
@@ -719,6 +784,7 @@ static void service_commands(void)
 			xa_dongle_set_pairing(&g_dongle, true);
 	}
 	g_xa.heartbeat++;
+	flush_log(false);
 }
 
 static void wait_ms(unsigned int ms)
@@ -867,15 +933,28 @@ static void raise_priority(void)
 
 BODY u32 XaThreadC(void *context)
 {
-	(void)context;
-	xa_log("xa: driver thread started\n");
+	if (context) { /* start() gave up: all that is left to do is to say why */
+		for (;;) {
+			flush_log(false);
+			xa_sleep_ms(500);
+		}
+	}
+	xa_log("xa: driver thread started, stage %d\n", (int)XA_STAGE);
 	raise_priority();
+	flush_log(true);
 	if (XA_STAGE < 5)
 		for (;;)
 			wait_ms(1000);
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
-	for (unsigned int ms = 0; xa_xinput_init() == -XA_ENODEV && ms < BOOT_RETRY_MS; ms += 1000)
-		wait_ms(1000);
+	{
+		int err;
+
+		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
+		     ms += 1000)
+			wait_ms(1000);
+		xa_log("xa: xinput setup result %d\n", err);
+		flush_log(true);
+	}
 	for (unsigned int ms = 0; !load_all_firmware() && ms < BOOT_RETRY_MS; ms += 1000)
 		wait_ms(1000);
 	if (!load_all_firmware()) {
@@ -952,6 +1031,16 @@ static int check_code(u32 addr, u32 expected)
 	return 0;
 }
 
+/* a start() check failed: record it, and run a thread that only writes the log file */
+static void report_start_failure(void)
+{
+	HANDLE thread;
+	u32 tid;
+
+	xa_log("xa: start failed: state %u, at/ordinal %08x\n", g_xa.state, (u32)g_xa.last_error);
+	ExCreateThread(&thread, THREAD_STACK, &tid, 0, (void *)XaThread, (void *)1, THREAD_FLAGS);
+}
+
 static void start(void)
 {
 	HANDLE krnl, thread;
@@ -977,25 +1066,25 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdQueueCloseEndpoint, &usbd.queue_close_endpoint) ||
 	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete) ||
 	    !resolve(krnl, ORD_UsbdGetDeviceDescriptor, &pUsbdGetDeviceDescriptor))
-		return;
+		goto failed;
 	/* The class-driver list walk, the wireless driver entry and Usbd's DPC as 9199 has them:
 	 * 0x800CD36C lis r11,0x8015 / 0x800CD374 addi r30,r11,-0x2518 (the list head) in the walk,
 	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
 	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
 	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE))
-		return;
+		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
 		g_xa.state = XA_CODE_MISMATCH;
 		g_xa.last_error = K_DRIVER_LIST;
-		return;
+		goto failed;
 	}
 	if (*(volatile u16 *)K_USBD_TIMER_DPC != 0x0013 ||
 	    *(volatile u32 *)(K_USBD_TIMER_DPC + 0x0C) != K_USBD_DPC_ROUTINE) {
 		g_xa.state = XA_CODE_MISMATCH;
 		g_xa.last_error = K_USBD_TIMER_DPC;
-		return;
+		goto failed;
 	}
 
 	ke_dpc.usbd_processor = *(volatile u8 *)(K_USBD_TIMER_DPC + 3);
@@ -1018,6 +1107,9 @@ static void start(void)
 	ke_dpc.initialize(&g_link_dpc, (void *)XaLinkDpc, 0);
 	g_link_dpc.target_processor = ke_dpc.usbd_processor;
 	ke_dpc.insert(&g_link_dpc, 0, 0);
+	return;
+failed:
+	report_start_failure();
 }
 
 BODY int DllMainC(unsigned int handle, unsigned int reason, unsigned int reserved)
