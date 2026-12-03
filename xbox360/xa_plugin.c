@@ -385,6 +385,99 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 	g_xa.state = XA_WAITING;
 }
 
+
+/* 9199 boot-device recovery. Usbd's root-hub node has:
+ *   +64 port-slot array, +72 its end, +76 active port-record list,
+ *   +48 the current per-hub state context.
+ * Each active record stores its port-slot index at +13 and links to the next at +0.
+ * A disconnect marks port-slot byte +8 with bit 7 (800CEA20). A class-driver
+ * rejection removes the active record but does not mark the still-connected slot
+ * disconnected. Thus a connected slot with no active record is a boot-time unclaimed
+ * port. The launch.ini mass-storage drive remains on the active list and is skipped.
+ *
+ * 800CE548 is the kernel's own port-add/re-enumeration setup routine. UsbdResetDevice
+ * reaches it after resolving a device node to its port slot. Calling it with that
+ * slot and reenumerate=1 allocates the native port record and schedules 800CE3F0,
+ * which performs PORT_RESET and continues through 800DE328. Run only on Usbd's DPC. */
+static int kernel_pointer(u32 p)
+{
+	return p >= 0x80000000 && p < 0x82000000;
+}
+
+static void rescan_boot_ports(void *arg)
+{
+	u32 queued = 0, hubs = 0;
+
+	(void)arg;
+	for (u32 c = 0; c < 4; c++) {
+		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
+		u32 base, end, count, active = 0, rec, seen = 0;
+		u32 ctx;
+		int safe = 1;
+
+		if (!kernel_pointer(hub))
+			continue;
+		base = *(volatile u32 *)(hub + 64);
+		end = *(volatile u32 *)(hub + 72);
+		if (!kernel_pointer(base) || !kernel_pointer(end) || end <= base ||
+		    ((end - base) & 15))
+			continue;
+		count = (end - base) >> 4;
+		if (!count || count > K_USBD_MAX_PORTS)
+			continue;
+		hubs++;
+
+		/* Mark ports already represented by an active record. The list is
+		 * null-terminated; hub+104 is also treated as a defensive sentinel. */
+		rec = *(volatile u32 *)(hub + 76);
+		while (rec && rec != hub + 104 && seen++ < K_USBD_MAX_PORT_RECORDS) {
+			u32 index;
+
+			if (!kernel_pointer(rec)) {
+				safe = 0;
+				break;
+			}
+			index = *(volatile u8 *)(rec + 13);
+			if (index < count)
+				active |= 1u << index;
+			rec = *(volatile u32 *)rec;
+		}
+		if (!safe || (rec && rec != hub + 104)) {
+			xa_log("usb: hub %u active-port list invalid; skipping rescan\n", c);
+			continue;
+		}
+
+		/* The record currently being serviced is temporarily off the list. */
+		ctx = *(volatile u32 *)(hub + 48);
+		if (kernel_pointer(ctx) && *(volatile u32 *)ctx == hub) {
+			u32 current = *(volatile u32 *)(ctx + 4);
+
+			if (kernel_pointer(current)) {
+				u32 index = *(volatile u8 *)(current + 13);
+
+				if (index < count)
+					active |= 1u << index;
+			}
+		}
+
+		for (u32 i = 0; i < count; i++) {
+			u32 slot = base + i * 16;
+			u8 flags = *(volatile u8 *)(slot + 8);
+			u32 args[9] = { slot, 1, 0, 0, 0, 0, 0, 0, 0 };
+
+			/* Bit 7 is set by the kernel on a physical disconnect. Low
+			 * two bits select this root hub in the DCD0 table. */
+			if ((flags & 0x80) || (flags & 3) != c || (active & (1u << i)))
+				continue;
+			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
+			queued++;
+			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
+		}
+	}
+	xa_log("usb: boot rescan queued %u untracked connected port(s) across %u hub(s)\n",
+	       queued, hubs);
+}
+
 /* ---- controllers --------------------------------------------------------------------------- */
 
 static struct xa_pad *pad_for(struct gip_client *gc)
@@ -1045,9 +1138,12 @@ BODY u32 XaThreadC(void *context)
 			wait_ms(1000);
 	}
 
-	/* the class driver is linked by start()'s DPC; the adapter is claimed when it is
-	 * (re-)plugged. There is no rescan of devices parked before we loaded (see K_DRIVER_LIST). */
-	xa_log("xa: waiting for an adapter (re-plug it if it was plugged in before boot)\n");
+	/* The class driver is already linked. Re-run the 9199 port state machine for
+	 * connected slots that have no active record, leaving recognised devices alone. */
+	xa_log("xa: rescanning connected USB ports left unclaimed at boot\n");
+	xa_usbd_run(rescan_boot_ports, NULL);
+	wait_ms(100);
+	xa_log("xa: waiting for an adapter\n");
 
 	for (;;) {
 		void *node;
@@ -1152,7 +1248,10 @@ static void start(void)
 	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
 	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
-	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE))
+	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE) ||
+	    !check_code(K_USBD_ADD_PORT, 0x7D8802A6) ||
+	    !check_code(K_USBD_ADD_PORT + 0x20, 0x554A173A) ||
+	    !check_code(0x800CE3F0 + 0x10, 0x3BE3FFCC))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
