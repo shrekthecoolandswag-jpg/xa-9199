@@ -514,7 +514,10 @@ static void rescan_boot_ports(void *arg)
 			if (free_nodes & (1u << n))
 				continue;
 			node = K_USBD_NODE_POOL + n * K_USBD_NODE_SIZE;
-			if ((*(volatile u8 *)(node + 8) & 3) != c)
+			/* UsbdResetDevice special-cases node type 5 (the root-hub
+			 * node); it has no child-port index in this table. */
+			if ((*(volatile u8 *)(node + 11) & 7) == 5 ||
+			    (*(volatile u8 *)(node + 8) & 3) != c)
 				continue;
 			node_port = *(volatile u8 *)(node + 13);
 			if (node_port >= count)
