@@ -544,12 +544,17 @@ static int auth_rx(struct gip_client *gc, const u8 *data, u32 len)
 static int start_gamepad(struct gip_client *gc)
 {
 	static const u8 power_on[1] = { 0x00 };
+	/* Linux xpad sends this immediately after power-on for 045e:02ea pads.
+	 * It restores GIP mode on controllers previously used over Bluetooth. */
+	static const u8 one_s_init[15] = { 0x06 };
 	static const u8 led_on[3] = { 0x00, 0x01, GIP_LED_BRIGHTNESS_DEFAULT };
 	/* all motors off; also required by some gamepads before they send input */
 	static const u8 rumble_stop[9] = { 0x00, 0x0f, 0, 0, 0, 0, 0xff, 0x00, 0xeb };
 	int err;
 
 	err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, power_on, sizeof(power_on));
+	if (!err && gc->vendor == 0x045e && gc->product == 0x02ea)
+		err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, one_s_init, sizeof(one_s_init));
 	if (!err)
 		err = send_cmd(gc, GIP_CMD_LED, GIP_OPT_INTERNAL, led_on, sizeof(led_on));
 	if (!err) {
