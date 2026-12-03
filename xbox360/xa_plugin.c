@@ -487,7 +487,7 @@ static void rescan_boot_ports(void *arg)
 			xa_log("usb: root hub %u pointer %08x outside/invalid in pool %08x\n", c, hub, pool);
 			continue;
 		}
-		base = hub + 64; /* 9199 embeds the 32 port slots directly in the hub context. */
+		base = *(volatile u32 *)(hub + 64); /* 9199 stores a pointer to the 32 port slots here. */
 		if (base > 0xFFFFFFFF - (count * 16 - 1) ||
 		    !usbd_data_pointer(base) ||
 		    !usbd_data_pointer(base + count * 16 - 1)) {
