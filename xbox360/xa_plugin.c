@@ -574,26 +574,55 @@ static void rescan_boot_ports(void *arg)
 			}
 		}
 
+		u32 state4 = 0, unmarked = 0, idle = 0, bad_chain = 0;
+		u32 queued_hub = 0;
+
 		for (u32 i = 0; i < count; i++) {
 			u32 slot = base + i * 16;
 			u8 flags = *(volatile u8 *)(slot + 8);
 			u32 state = (flags >> 2) & 7;
 			u32 slot_hub = flags & 3;
-			u32 slot_index = *(volatile u8 *)(slot + 14);
+			u32 chain = *(volatile u8 *)(slot + 14);
 			u32 args[9] = { slot, state, 0, 0, 0, 0, 0, 0, 0 };
 
-			/* In the 9199 mark-port routine, only state 4 is eligible.
-			 * AddPort records this slot's own index at +14. Ignore zero-filled
-			 * and uninitialized slots instead of replaying every port. */
-			if ((flags & 0x80) || slot_hub != c || state != 4 || slot_index != i ||
-			    (active & (1u << i)) || (live & (1u << i)))
+			if (slot_hub != c || state != 4)
 				continue;
-			/* Mirror 9199 UsbdResetDevice for a previously enumerated port. */
+			state4++;
+			if (flags & 0x80)
+				continue;
+			unmarked++;
+			if ((active & (1u << i)) || (live & (1u << i)))
+				continue;
+
+			/* +14 is the head index of this port's record chain, not
+			 * the port's own index. Validate the complete +15 chain before
+			 * passing it to the kernel's MarkPort routine. */
+			{
+				u32 seen_chain = 0;
+				while (chain != 0xFF && seen_chain < count) {
+					u32 record;
+					if (chain >= count)
+						break;
+					record = base + chain * 16;
+					chain = *(volatile u8 *)(record + 15);
+					seen_chain++;
+				}
+				if (chain != 0xFF) {
+					bad_chain++;
+					continue;
+				}
+			}
+			idle++;
+			/* Match the native 9199 reset sequence: MarkPort consumes
+			 * this port's record chain, then AddPort queues it again. */
 			xa_kcall9(args, (void *)K_USBD_MARK_PORT);
 			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
 			queued++;
+			queued_hub++;
 			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
 		}
+		xa_log("usb: hub %u state4=%u unmarked=%u idle=%u bad-chain=%u queued=%u\n",
+		       c, state4, unmarked, idle, bad_chain, queued_hub);
 	}
 	xa_log("usb: boot rescan queued %u untracked port(s), reset %u retained adapter node(s), %u hub(s)\n",
 	       queued, reset_nodes, hubs);
