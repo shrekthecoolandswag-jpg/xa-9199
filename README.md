@@ -1,4 +1,27 @@
-# Xbox 360 Native Support for the Series Controller Receiver
+# Xbox 360 Native Support for Xbox Series X|S Controllers — Kernel 9199
+
+**A kernel 9199 adaptation of Jacckii's original Xbox360-Series-Controllers-Native project.**
+
+This project is based on the original work by [Jacckii](https://github.com/Jacckii/Xbox360-Series-Controllers-Native).
+
+I took the original repository and used it as the foundation for my own version, modifying and adapting the existing code to work specifically with **Xbox 360 kernel 9199**.
+
+The original project was designed around kernel 17559. My goal was to bring its functionality to an older kernel version by making the necessary kernel-specific changes and adapting the implementation for the 9199 environment.
+
+The project aims to retain the original functionality of connecting Xbox Series X|S controllers wirelessly to an Xbox 360 using Microsoft's Xbox Wireless Adapter, without requiring additional conversion hardware.
+
+## Original project
+
+- **Original author:** [Jacckii](https://github.com/Jacckii)
+- **Original repository:** [Xbox360-Series-Controllers-Native](https://github.com/Jacckii/Xbox360-Series-Controllers-Native)
+- **Original kernel target:** 17559
+- **My modified kernel target:** 9199
+
+## Credits
+
+Full credit to Jacckii for the original project, implementation and foundational work.
+
+This repository contains my modifications and adaptations intended to bring the original project to Xbox 360 kernel 9199.# Xbox 360 Native Support for the Series Controller Receiver
 
 **A modified and adapted version of the original project, specifically developed to work with Xbox 360 kernel 9199.**
 
