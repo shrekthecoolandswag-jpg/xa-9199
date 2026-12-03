@@ -544,17 +544,22 @@ static int auth_rx(struct gip_client *gc, const u8 *data, u32 len)
 static int start_gamepad(struct gip_client *gc)
 {
 	static const u8 power_on[1] = { 0x00 };
-	/* Raw five-byte GIP init packet required by 045e:02ea after Bluetooth use.
-	 * Send it verbatim: its 0x0f length byte is part of this device-specific packet. */
-	static const u8 one_s_init[] = { GIP_CMD_POWER, GIP_OPT_INTERNAL, 0x00, 0x0f, 0x06 };
+	/* Five-byte GIP init packet required by 045e:02ea after Bluetooth use.
+	 * Its unusual 0x0f length byte is intentional. Like normal GIP packets, its
+	 * sequence byte must be nonzero; the raw send below bypasses send_simple(). */
+	u8 one_s_init[] = { GIP_CMD_POWER, GIP_OPT_INTERNAL, 0x00, 0x0f, 0x06 };
 	static const u8 led_on[3] = { 0x00, 0x01, GIP_LED_BRIGHTNESS_DEFAULT };
 	/* all motors off; also required by some gamepads before they send input */
 	static const u8 rumble_stop[9] = { 0x00, 0x0f, 0, 0, 0, 0, 0xff, 0x00, 0xeb };
 	int err;
 
 	err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, power_on, sizeof(power_on));
-	if (!err && gc->vendor == 0x045e && gc->product == 0x02ea)
+	if (!err && gc->vendor == 0x045e && gc->product == 0x02ea) {
+		/* Match send_simple(): sequence zero is reserved and never transmitted. */
+		while (!one_s_init[2])
+			one_s_init[2] = gc->sequence++;
 		err = xa_dongle_send(gc->xc, one_s_init, sizeof(one_s_init), XA_DONGLE_QUEUE_DATA);
+	}
 	if (!err)
 		err = send_cmd(gc, GIP_CMD_LED, GIP_OPT_INTERNAL, led_on, sizeof(led_on));
 	if (!err) {

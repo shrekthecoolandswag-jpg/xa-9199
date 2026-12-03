@@ -848,7 +848,7 @@ static void rumble_test(struct gip_client *gc, int slot)
 		since[slot] = now;
 		phase[slot] = 2;
 		xa_log("rumble test: pad %d buzz on\n", slot);
-		gip_set_rumble(gc, 60, 60, 0, 0);
+		gip_set_rumble(gc, 60, 60, 60, 60);
 	} else if (phase[slot] == 2 || phase[slot] == 3) {
 		if (now - since[slot] >= TEST_BUZZ_MS) {
 			phase[slot] = 4;
@@ -856,7 +856,7 @@ static void rumble_test(struct gip_client *gc, int slot)
 			gip_set_rumble(gc, 0, 0, 0, 0);
 			return;
 		}
-		gip_set_rumble(gc, 60, 60, 0, 0); /* a game's value must not cut the test short */
+		gip_set_rumble(gc, 60, 60, 60, 60); /* a game's value must not cut the test short */
 		if (phase[slot] == 2 && now - since[slot] >= 500) {
 			phase[slot] = 3;
 			xa_log("rumble test: queued %u (0 = not queued), usb out done %u status %08x, encryption %u\n",
@@ -940,7 +940,7 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 			/* a rumble the console asked for, forwarded to the controller */
 			p = gc->user;
 			if (p && xa_xinput_take_rumble((int)(p - g_xa.pads), &left, &right))
-				gip_set_rumble(gc, left, right, 0, 0);
+				gip_set_rumble(gc, left, right, left, right);
 			if (p)
 				rumble_test(gc, (int)(p - g_xa.pads));
 			gip_poll(gc);
