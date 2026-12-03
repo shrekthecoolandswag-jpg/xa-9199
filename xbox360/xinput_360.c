@@ -234,6 +234,79 @@ HOOK u32 XaSetStateHookC(u32 user, u32 flags, void *state, u8 amp, u8 freq, u8 o
 	return ERROR_SUCCESS;
 }
 
+/* ---- finding XamUserBindDeviceCallback in the running XAM --------------------------------
+ * On the test console the kernel's table slots stayed empty and the address from the
+ * analysed xam.xex held other code. So look for the prologue in the XAM that is loaded,
+ * and log the live code around the questions that are still open. */
+#define ORD_MmIsAddressValid 191
+typedef u32 (*valid_t)(const void *address); /* a BOOLEAN: only the low byte counts */
+
+static void dump_code(valid_t valid, const char *what, u32 addr, int lines)
+{
+	for (int i = 0; i < lines; i++, addr += 16) {
+		const u32 *w = (const u32 *)addr;
+
+		if ((addr & 3) || !(valid((void *)addr) & 0xff) || !(valid((void *)(addr + 15)) & 0xff)) {
+			xa_log("diag: %s %08x: not readable\n", what, addr);
+			return;
+		}
+		xa_log("diag: %s %08x: %08x %08x %08x %08x\n", what, addr, w[0], w[1], w[2], w[3]);
+	}
+}
+
+/* the one place in the XAM image that starts with XAM_BIND_SIG, or 0 if none or several */
+static u32 find_bind(HANDLE krnl, HANDLE xam)
+{
+	/* LDR_DATA_TABLE_ENTRY: image base at +0x1C, image size at +0x20 */
+	u32 base = *(const u32 *)((const u8 *)xam + 0x1C);
+	u32 size = *(const u32 *)((const u8 *)xam + 0x20);
+	u32 found = 0, hits = 0, p;
+	void *fn = 0;
+	valid_t valid;
+
+	XexGetProcedureAddress(krnl, ORD_MmIsAddressValid, &fn);
+	valid = (valid_t)fn;
+	xa_log("diag: xam image %08x size %08x\n", base, size);
+	if (!valid || (base >> 24) != 0x81 || size < 0x1000 || size > 0x800000)
+		return 0;
+	for (p = base; p < base + size; p += 0x1000) {
+		u32 end = p + 0x1000;
+		int next_ok;
+
+		if (!(valid((void *)p) & 0xff))
+			continue;
+		next_ok = end < base + size && (valid((void *)end) & 0xff);
+		for (u32 a = p; a < end && (next_ok || a + 16 <= end); a += 4) {
+			const u32 *w = (const u32 *)a;
+
+			if (w[0] != XAM_BIND_SIG[0] || w[1] != XAM_BIND_SIG[1] ||
+			    w[2] != XAM_BIND_SIG[2] || w[3] != XAM_BIND_SIG[3])
+				continue;
+			if (++hits <= 4)
+				dump_code(valid, "match", a, 4);
+			found = a;
+		}
+	}
+	xa_log("diag: %u match(es) for the bind prologue\n", hits);
+
+	for (u32 ord = 524; ord <= 525; ord++) {
+		fn = 0;
+		XexGetProcedureAddress(krnl, ord, &fn);
+		dump_code(valid, ord == 524 ? "ord524" : "ord525", (u32)fn, 3);
+	}
+	dump_code(valid, "table", 0x8014db00, 3);
+	fn = 0;
+	XexGetProcedureAddress(krnl, ORD_XInputdReadState, &fn);
+	dump_code(valid, "read", (u32)fn, 2);
+	fn = 0;
+	XexGetProcedureAddress(xam, ORD_XamInputGetCapabilities, &fn);
+	dump_code(valid, "caps", (u32)fn, 2);
+	fn = 0;
+	XexGetProcedureAddress(xam, ORD_XamInputSetState, &fn);
+	dump_code(valid, "set", (u32)fn, 2);
+	return hits == 1 ? found : 0;
+}
+
 /* ---- interface ------------------------------------------------------------------------- */
 
 int xa_xinput_init(void)
@@ -258,27 +331,26 @@ int xa_xinput_init(void)
 		       (u32)set_state);
 		return -XA_ENODEV;
 	}
-	bind = (u32 *)cb[4];
-	if ((cb[4] >> 24) != 0x81 || (cb[4] & 3)) {
-		xa_log("xinput: live bind callback not registered yet (table %08x %08x %08x %08x %08x)\n",
-		       cb[0], cb[1], cb[2], cb[3], cb[4]);
-		return -XA_ENODEV;
+	{
+		u32 addr = cb[4];
+
+		if ((addr >> 24) != 0x81 || (addr & 3))
+			addr = find_bind(krnl, xam);
+		bind = (u32 *)addr;
 	}
-	if (bind[0] != XAM_BIND_SIG[0] || bind[1] != XAM_BIND_SIG[1] || bind[2] != XAM_BIND_SIG[2] ||
-	    bind[3] != XAM_BIND_SIG[3]) {
-		xa_log("xinput: live bind callback %08x has another prologue\n", cb[4]);
-		for (int i = 0; i < 16; i += 4)
-			xa_log("xinput:  +%02x: %08x %08x %08x %08x\n", i * 4, bind[i], bind[i + 1],
-			       bind[i + 2], bind[i + 3]);
-		xa_log("xinput: table %08x %08x %08x %08x %08x\n", cb[0], cb[1], cb[2], cb[3], cb[4]);
+	if (!bind || bind[0] != XAM_BIND_SIG[0] || bind[1] != XAM_BIND_SIG[1] ||
+	    bind[2] != XAM_BIND_SIG[2] || bind[3] != XAM_BIND_SIG[3]) {
+		xa_log("xinput: no usable bind callback (table %08x %08x %08x %08x %08x)\n", cb[0],
+		       cb[1], cb[2], cb[3], cb[4]);
 		return -XA_EINVAL;
 	}
 	pXamUserBind = (void *)bind;
 
-	/* the Guide entry sits next to the bind entry */
-	if ((cb[3] >> 24) == 0x81)
+	/* the Guide entry sits next to the bind entry; without the table there is none */
+	if (cb[4] == (u32)bind && (cb[3] >> 24) == 0x81)
 		pGuideCallback = (void *)cb[3];
-	xa_log("xinput: live bind callback %08x ok, guide callback %08x\n", cb[4], cb[3]);
+	xa_log("xinput: bind callback %08x ok, guide callback %08x\n", (u32)bind,
+	       (u32)pGuideCallback);
 
 	/* the XAM thread makes every XAM call from here on */
 	{
@@ -380,6 +452,11 @@ static void do_bind(int slot)
 	struct xpad *p = &g_xpad[slot];
 	u8 user = 0xff;
 
+	/* without the read hook XAM would poll the kernel about a device it doesn't know */
+	if (!xa_xi_on[0]) {
+		xa_log("xinput: pad %d not bound: hooks are off at this stage\n", slot);
+		return;
+	}
 	memset(p, 0, sizeof(*p));
 	p->context = CONTEXT_BASE + slot;
 	pXamUserBind(CONTROLLER_ID_BASE + slot, p->context, 0, 0, &user);
