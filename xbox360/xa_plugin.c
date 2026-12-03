@@ -1332,6 +1332,9 @@ static void start(void)
 	    !check_code(K_USBD_ADD_PORT + 0x18, 0x396BDCD0) ||
 	    !check_code(K_USBD_ADD_PORT + 0x1C, 0x554A173A) ||
 	    !check_code(0x800CE3F0 + 0x10, 0x3BE3FFCC) ||
+	    !check_code(0x800CE4C4, 0x81430030) ||
+	    !check_code(0x800CE4CC, 0x916A0004) ||
+	    !check_code(0x800CF3E4, 0x5569173A) ||
 	    !check_code(0x800D1FD0, 0x392BBDB0) ||
 	    !check_code(0x800D1FEC, 0x396BFF88) ||
 	    !check_code(0x800CEABC, 0x996A0008))
