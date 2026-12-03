@@ -424,7 +424,12 @@ static int kernel_pointer(u32 p)
 
 static int usbd_data_pointer(u32 p)
 {
-	return kernel_pointer(p) || (p >= 0xA1F70000 && p < 0xA2000000);
+	/* 9199 allocates the root-hub context pool from the E0000000
+	 * 4KB physical-memory mirror (e.g. E1EE5000), not the image
+	 * address range used by kernel_pointer(). */
+	return kernel_pointer(p) ||
+	       (p >= 0xA1F70000 && p < 0xA2000000) ||
+	       (p >= 0xE0000000);
 }
 
 static int node_pool_free_mask(u32 *out)
@@ -460,7 +465,9 @@ static void rescan_boot_ports(void *arg)
 	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
 
 	(void)arg;
-	if (!kernel_pointer(pool) || pool > 0x8C000000 - K_USBD_ROOT_HUB_POOL_SIZE) {
+	if (pool < 0xE0000000 ||
+	    pool > 0xFFFFFFFF - K_USBD_ROOT_HUB_POOL_SIZE ||
+	    !usbd_data_pointer(pool + K_USBD_ROOT_HUB_POOL_SIZE - 1)) {
 		xa_log("usb: root-hub pool invalid %08x; boot rescan skipped\n", pool);
 		return;
 	}
@@ -476,15 +483,15 @@ static void rescan_boot_ports(void *arg)
 		int safe = 1;
 
 		/* Match the exact object addresses produced by the 9199 initializer. */
-		if (hub != expected || !kernel_pointer(hub) ||
+		if (hub != expected || !usbd_data_pointer(hub) ||
 		    *(volatile u8 *)(hub + 106) != c) {
 			xa_log("usb: root hub %u pointer %08x expected %08x pool=%08x\n", c, hub, expected, pool);
 			continue;
 		}
 		base = *(volatile u32 *)(hub + 64);
-		if (!usbd_data_pointer(base) ||
-		    !usbd_data_pointer(base + count * 16 - 1) ||
-		    kernel_pointer(base) != kernel_pointer(base + count * 16 - 1)) {
+		if (base > 0xFFFFFFFF - (count * 16 - 1) ||
+		    !usbd_data_pointer(base) ||
+		    !usbd_data_pointer(base + count * 16 - 1)) {
 			xa_log("usb: root hub %u port slots invalid base=%08x count=%u\n", c, base, count);
 			continue;
 		}
