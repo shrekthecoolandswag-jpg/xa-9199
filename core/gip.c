@@ -550,8 +550,13 @@ static int start_gamepad(struct gip_client *gc)
 	u8 one_s_init[] = { GIP_CMD_POWER, GIP_OPT_INTERNAL, 0x00, 0x0f, 0x06 };
 	static const u8 led_on[3] = { 0x00, 0x01, GIP_LED_BRIGHTNESS_DEFAULT };
 	/* all motors off; also required by some gamepads before they send input */
-	static const u8 rumble_stop[9] = { 0x00, 0x0f, 0, 0, 0, 0, 0xff, 0x00, 0xeb };
+	u8 rumble_stop[9] = { 0x00, 0x0f, 0, 0, 0, 0, 0xff, 0x00, 0xeb };
+	bool one_s = (gc->vendor == 0x045e && gc->product == 0x02ea);
 	int err;
+
+	/* 1708 uses the full-repeat GIP form used by xpad and Windows captures. */
+	if (one_s)
+		rumble_stop[8] = 0xff;
 
 	err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, power_on, sizeof(power_on));
 	if (!err && gc->vendor == 0x045e && gc->product == 0x02ea) {
@@ -692,7 +697,8 @@ void gip_poll(struct gip_client *gc)
 	pkt[5] = gc->rumble[1];
 	pkt[6] = 0xff;
 	pkt[7] = 0x00;
-	pkt[8] = 0xeb;
+	/* 1708 firmware uses the full-repeat form; preserve Series X's xone value. */
+	pkt[8] = one_s ? 0xff : 0xeb;
 	if (!send_cmd(gc, GIP_CMD_RUMBLE, 0, pkt, sizeof(pkt)))
 		memcpy(gc->rumble_sent, gc->rumble, sizeof(gc->rumble));
 	gc->rumble_last = now;
