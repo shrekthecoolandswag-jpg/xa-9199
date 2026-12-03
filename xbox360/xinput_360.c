@@ -139,6 +139,8 @@ typedef u32 (*caps_t)(u32 user, u32 flags, void *caps); /* 9199: no leading unk 
 typedef u32 (*set_state_t)(u32 user, u32 flags, void *state, u8 amp, u8 freq, u8 off);
 
 static struct detour d_read, d_caps, d_set;
+/* the last XamInputSetState call, for the log (written in the hook) */
+static volatile u32 set_user, set_motors, set_status;
 
 /* thunks (thunks.s) */
 u32 XaXamThread(void *context);
@@ -223,6 +225,9 @@ HOOK u32 XaSetStateHookC(u32 user, u32 flags, void *state, u8 amp, u8 freq, u8 o
 	struct xpad *p = pad_by_user(user);
 	u8 *s = state;
 
+	set_user = user;
+	set_motors = s ? (u32)s[0] << 24 | (u32)s[1] << 16 | (u32)s[2] << 8 | s[3] : 0;
+	set_status = status;
 	xa_xi_calls[2]++;
 	if (!p || !xa_xi_on[2])
 		return status;
@@ -515,13 +520,32 @@ static void do_notify(int msg)
 	xa_log("xinput: notified \"%s\"\n", s);
 }
 
+/* Experiment for 9199: popups asked for from the system XAM thread never appeared, so ask
+ * from a short-lived thread created without the system-thread flag (0x2). It enters
+ * through the XAM thread's thunk, with context = message + 1. */
+static void show_notify(int msg)
+{
+	HANDLE thread;
+	u32 tid;
+	u32 st = (u32)ExCreateThread(&thread, XAM_THREAD_STACK, &tid, 0, (void *)XaXamThread,
+				     (void *)(msg + 1), 0);
+
+	xa_log("xinput: popup thread for message %d: status %08x\n", msg, st);
+	if (!(st >> 31))
+		NtClose(thread);
+}
+
 /* the XAM thread: runs the driver thread's requests in order */
 HOOK u32 XaXamThreadC(void *context)
 {
-	(void)context;
+	if (context) { /* a popup thread, see show_notify */
+		do_notify((int)context - 1);
+		ExTerminateThread(0);
+		return 0;
+	}
 	xam_running = 1;
 	xa_log("xinput: XAM thread running, XNotifyQueueUI %08x\n", (u32)pXNotifyQueueUI);
-	do_notify(XA_NOTIFY_STARTING); /* at boot this is while the other plugins still load */
+	show_notify(XA_NOTIFY_STARTING); /* at boot this is while the other plugins still load */
 	while (!xam_stop) {
 		while (xam_tail != xam_head) {
 			u32 r = xam_queue[xam_tail % XAM_QUEUE];
@@ -536,7 +560,7 @@ HOOK u32 XaXamThreadC(void *context)
 			else if (r >> 8 == REQ_GUIDE && pGuideCallback)
 				pGuideCallback(CONTEXT_BASE + slot, 0, 0);
 			else if (r >> 8 == REQ_NOTIFY)
-				do_notify((int)(r & 0xff));
+				show_notify((int)(r & 0xff));
 		}
 		xa_sleep_ms(10);
 	}
@@ -601,7 +625,18 @@ void xa_xinput_update(int slot, const struct gip_gamepad_state *s)
 bool xa_xinput_take_rumble(int slot, u8 *left, u8 *right)
 {
 	struct xpad *p = &g_xpad[slot];
+	static u32 seen, logged;
+	static u64 last;
+	u32 calls = xa_xi_calls[2];
 
+	/* driver thread: report SetState calls, at most one line a second */
+	if (calls != seen && logged < 60 && xa_now_ms() - last >= 1000) {
+		seen = calls;
+		last = xa_now_ms();
+		logged++;
+		xa_log("rumble: %u SetState calls; last: user %08x motors %08x status %08x; pad %d is user %d\n",
+		       calls, set_user, set_motors, set_status, slot, p->user_index);
+	}
 	if (!p->rumble_pending)
 		return false;
 	p->rumble_pending = 0;
