@@ -103,6 +103,7 @@ struct ldr_entry {
 #define ORD_UsbdGetDeviceDescriptor 759
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
+#define HOOK_DELAY_MS 30000
 
 /* after the firmware starts, how long the 360 gets to notice the chip re-enumerating */
 #define REENUMERATE_WAIT_MS 1000
@@ -675,6 +676,12 @@ static void flush_log(bool now)
 		saved = written;
 }
 
+void xa_flush_log(void);
+void xa_flush_log(void)
+{
+	flush_log(true);
+}
+
 /* xbdm commands, checked wherever the thread waits */
 static void wait_ms(unsigned int ms);
 
@@ -945,6 +952,13 @@ BODY u32 XaThreadC(void *context)
 	if (XA_STAGE < 5)
 		for (;;)
 			wait_ms(1000);
+	/* bring-up on 9199: hook only once the dashboard is up, so that a bad hook shows as a
+	 * freeze there, with the log saved, instead of a hang on the boot logo */
+	if (XA_STAGE >= 6) {
+		xa_log("xa: hooks go in after %u s\n", HOOK_DELAY_MS / 1000);
+		flush_log(true);
+		wait_ms(HOOK_DELAY_MS);
+	}
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	{
 		int err;

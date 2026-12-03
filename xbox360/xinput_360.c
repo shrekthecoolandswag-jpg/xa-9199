@@ -7,6 +7,8 @@
 #include "xinput_360.h"
 #include "xa_stage.h"
 
+void xa_flush_log(void); /* xa_plugin.c; driver thread only */
+
 #define BARRIER() __asm__ __volatile__("lwsync" ::: "memory")
 
 /* ordinals */
@@ -21,15 +23,15 @@
 static const u32 XAM_BIND_SIG[4] = { 0x7c8b2378, 0x7ca42b78, 0x54ca063f, 0x41820010 };
 
 /* The kernel's XAM input callbacks (kernel 9199): XAM registers them at boot, each through
- * its own export (ordinal 524 stores the Guide entry at 0x8014DB18, 525 the bind entry at
- * 0x8014DB1C). Read as a table from 0x8014DB0C, +0x0c is the Guide button and +0x10
+ * its own export (ordinal 524 stores the Guide entry at 0x8013DB18, 525 the bind entry at
+ * 0x8013DB1C: lis 0x8014 with a negative addi). Read as a table from 0x8013DB0C, +0x0c is the Guide button and +0x10
  * XamUserBindDeviceCallback, the layout this code was written against. The console's own
  * wireless driver calls the Guide entry, through the kernel's ordinal 632 (0x801037A8), with
  * (0x1000000N, 0, 0) when Guide is released after a short press (a 0x7D0 ms timer separates
  * the long press), from Usbd's DPC. So it only queues the work and is safe from any context,
  * unlike XamInputSendXenonButtonPress, which opens the guide synchronously and can block its
  * caller. */
-#define K_XAM_INPUT_CALLBACKS 0x8014db0c
+#define K_XAM_INPUT_CALLBACKS 0x8013db0c
 #define GUIDE_LONG_PRESS_MS 2000 /* held longer: the console's own power-menu path, not ours */
 #define GUIDE_DEBOUNCE_MS 700    /* the controller repeats its Guide message: one press, one call */
 
@@ -294,7 +296,7 @@ static u32 find_bind(HANDLE krnl, HANDLE xam)
 		XexGetProcedureAddress(krnl, ord, &fn);
 		dump_code(valid, ord == 524 ? "ord524" : "ord525", (u32)fn, 3);
 	}
-	dump_code(valid, "table", 0x8014db00, 3);
+	dump_code(valid, "table", K_XAM_INPUT_CALLBACKS, 2);
 	fn = 0;
 	XexGetProcedureAddress(krnl, ORD_XInputdReadState, &fn);
 	dump_code(valid, "read", (u32)fn, 2);
@@ -305,6 +307,17 @@ static u32 find_bind(HANDLE krnl, HANDLE xam)
 	XexGetProcedureAddress(xam, ORD_XamInputSetState, &fn);
 	dump_code(valid, "set", (u32)fn, 2);
 	return hits == 1 ? found : 0;
+}
+
+/* a hook that freezes the console takes the unsaved log with it: save before and after
+ * each one, with a pause so the next step is a separate event */
+#define HOOK_GAP_MS 3000
+
+static void checkpoint(const char *what)
+{
+	xa_log("xinput: %s\n", what);
+	xa_flush_log();
+	xa_sleep_ms(HOOK_GAP_MS);
 }
 
 /* ---- interface ------------------------------------------------------------------------- */
@@ -363,12 +376,21 @@ int xa_xinput_init(void)
 		xa_log("xinput: XAM thread create status %08x\n", st);
 	}
 
-	if (xa_xi_on[0])
+	if (xa_xi_on[0]) {
+		checkpoint("installing the read hook (kernel)");
 		err = detour_install(&d_read, "XInputdReadState", read_state, (void *)XaReadStateHook);
-	if (!err && xa_xi_on[1])
-		err = detour_install(&d_caps, "XamInputGetCapabilitiesEx", caps, (void *)XaCapsHook);
-	if (!err && xa_xi_on[2])
+		checkpoint("read hook step survived");
+	}
+	if (!err && xa_xi_on[1]) {
+		checkpoint("installing the capabilities hook (XAM)");
+		err = detour_install(&d_caps, "XamInputGetCapabilities", caps, (void *)XaCapsHook);
+		checkpoint("capabilities hook step survived");
+	}
+	if (!err && xa_xi_on[2]) {
+		checkpoint("installing the set-state hook (XAM)");
 		err = detour_install(&d_set, "XamInputSetState", set_state, (void *)XaSetStateHook);
+		checkpoint("set-state hook step survived");
+	}
 	xa_log("xinput: installed read=%d caps=%d set=%d\n", xa_xi_on[0], xa_xi_on[1], xa_xi_on[2]);
 	if (err) {
 		/* leave no half-patched kernel behind */
