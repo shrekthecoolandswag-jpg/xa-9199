@@ -537,6 +537,8 @@ static void rescan_boot_ports(void *arg)
 					continue;
 			}
 			address = *(volatile u8 *)(node + 10);
+			if (address >= 128)
+				continue;
 			mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 			if (!mapped) {
 				usbd.reset_device((void *)node, 1);
