@@ -592,7 +592,7 @@ static void rescan_boot_ports(void *arg)
 			xa_kcall9(args, (void *)K_USBD_MARK_PORT);
 			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
 			queued++;
-			xa_log("usb: boot rescan queued hub %u port %u\\n", c, i);
+			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
 		}
 	}
 	xa_log("usb: boot rescan queued %u untracked port(s), reset %u retained adapter node(s), %u hub(s)\n",
