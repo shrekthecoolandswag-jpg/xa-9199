@@ -831,6 +831,22 @@ static void drain_rx(void)
 	g_xa.rx_errors = xa_rx_errors + xa_rx_dropped;
 }
 
+/* Experiment for the Xbox One S pad (045e:02ea): Linux xpad sends it an extra power message
+ * over USB (05 20 seq 0f 06), for pads that were used over Bluetooth. Not known to affect
+ * rumble. Here the payload is zero-padded to the 15 bytes the header declares. */
+static void one_s_init(struct gip_client *gc)
+{
+	u8 pkt[4 + 15] = { 0x05, 0x20, 0x00, 0x0f, 0x06 };
+	int err;
+
+	if (gc->vendor != 0x045E || gc->product != 0x02EA)
+		return;
+	while (!pkt[2]) /* sequence numbers are never zero */
+		pkt[2] = gc->sequence++;
+	err = xa_dongle_send(gc->xc, pkt, sizeof(pkt), XA_DONGLE_QUEUE_DATA);
+	xa_log("one s init: sent, result %d\n", err);
+}
+
 /* Diagnostic: one 1.5 s buzz, 3 s after a controller is first seen in a slot, with no game
  * involved. Felt: the radio path and the controller handle our rumble packet. */
 #define TEST_WAIT_MS 3000
@@ -844,6 +860,7 @@ static void rumble_test(struct gip_client *gc, int slot)
 	if (phase[slot] == 0) {
 		since[slot] = now;
 		phase[slot] = 1;
+		one_s_init(gc);
 	} else if (phase[slot] == 1 && now - since[slot] >= TEST_WAIT_MS) {
 		since[slot] = now;
 		phase[slot] = 2;
