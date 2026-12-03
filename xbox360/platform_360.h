@@ -42,6 +42,9 @@ long XaTransferDone(struct usbd_transfer *t, long status);
 long XaInDone(struct usbd_transfer *t, long status);
 void XaCallDpc(struct kdpc360 *dpc, void *context, void *arg1, void *arg2);
 
+/* calls a kernel routine with up to nine 32-bit arguments (NV64 ABI) */
+long xa_kcall9(const u32 args[9], void *fn);
+
 /* sets up the call queue's DPC; needs ke_dpc and usbd filled in */
 void xa_usbd_calls_init(void);
 
