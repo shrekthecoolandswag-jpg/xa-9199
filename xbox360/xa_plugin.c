@@ -427,10 +427,10 @@ static void rescan_boot_ports(void *arg)
 			continue;
 		hubs++;
 
-		/* Mark ports already represented by an active record. The list is
-		 * null-terminated; hub+104 is also treated as a defensive sentinel. */
+		/* Mark ports already represented by an active record. This list is
+		 * singly linked and null-terminated. */
 		rec = *(volatile u32 *)(hub + 76);
-		while (rec && rec != hub + 104 && seen++ < K_USBD_MAX_PORT_RECORDS) {
+		while (rec && seen++ < K_USBD_MAX_PORT_RECORDS) {
 			u32 index;
 
 			if (!kernel_pointer(rec)) {
@@ -442,7 +442,7 @@ static void rescan_boot_ports(void *arg)
 				active |= 1u << index;
 			rec = *(volatile u32 *)rec;
 		}
-		if (!safe || (rec && rec != hub + 104)) {
+		if (!safe || rec) {
 			xa_log("usb: hub %u active-port list invalid; skipping rescan\n", c);
 			continue;
 		}
@@ -1250,7 +1250,8 @@ static void start(void)
 	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
 	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE) ||
 	    !check_code(K_USBD_ADD_PORT, 0x7D8802A6) ||
-	    !check_code(K_USBD_ADD_PORT + 0x20, 0x554A173A) ||
+	    !check_code(K_USBD_ADD_PORT + 0x18, 0x396BDCD0) ||
+	    !check_code(K_USBD_ADD_PORT + 0x1C, 0x554A173A) ||
 	    !check_code(0x800CE3F0 + 0x10, 0x3BE3FFCC))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
