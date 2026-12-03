@@ -99,6 +99,12 @@ struct ldr_entry {
 /* 9199 does not export the later ResetAllUnrecognizedPorts helper. We use its own
  * per-port state machine after identifying connected ports with no live device node. */
 #define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
+/* 9199 allocates one 0x11200-byte USB block and builds four root-hub
+ * contexts at base+0x28C0+i*644 before publishing them in DCD0. */
+#define K_USBD_ROOT_HUB_POOL 0x8015DB38
+#define K_USBD_ROOT_HUB_POOL_SIZE 0x11200
+#define K_USBD_ROOT_HUB_OFFSET 0x28C0
+#define K_USBD_ROOT_HUB_STRIDE 644
 #define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
 #define K_USBD_FREE_NODE_HEAD 0x8014DAD4
@@ -394,16 +400,15 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 }
 
 
-/* 9199 boot-device recovery. Layouts are verified from the retail 9199 code:
- * root-hub table 8014DCD0; root node +64 port slots, +68 free port-record list,
- * +72 end of slot array, +76 pending port-record list, +48 current port record.
- * Port records link at +0 and store their slot index at +13.
- *
- * Device nodes: 16 entries, 120 bytes each at 8017BDB0; free-list head 8014DAD4,
- * next pointer at node+4. The root-hub index is bits 2..3 of node+11 and the
- * port index is node+13. Node type 5 is the root-hub node and has no child port.
- * Port slots are 16 bytes; hub index is bits 6..7 of slot+8, and bit 7 is the
- * kernel's disconnected marker (set by 800CEA20).
+/* 9199 boot-device recovery. These layouts and bitfields are taken from the
+ * retail 9199 instructions, not a later kernel or a Linux driver:
+ * - root-hub contexts are allocated at pool+0x28C0+i*644;
+ * - hub+64 is the 16-byte port-slot array base and hub+72 its end sentinel;
+ * - hub+68 is the free port-record list, hub+76 the pending list, hub+48 the
+ *   current record; records link at +0 and store their slot index at +13;
+ * - node+8 low 2 bits select the root hub; bits 2..4 are port state; bit 7 is
+ *   the reset/disconnected marker. node+13 is the port index.
+ * - node+11 low 3 bits are the node type; type 5 is the root-hub node.
  *
  * A failed class-driver selection clears the address mapping and returns its
  * node to the free pool. Its physical port slot remains connected but has no
@@ -412,7 +417,12 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
  * Usbd's DPC, leaving live nodes and active records untouched. */
 static int kernel_pointer(u32 p)
 {
-	return p >= 0x80000000 && p < 0x82000000;
+	return p >= 0x80000000 && p < 0x8C000000;
+}
+
+static int usbd_data_pointer(u32 p)
+{
+	return kernel_pointer(p) || (p >= 0xA1F70000 && p < 0xA2000000);
 }
 
 static int node_pool_free_mask(u32 *out)
@@ -445,28 +455,42 @@ static int node_pool_free_mask(u32 *out)
 static void rescan_boot_ports(void *arg)
 {
 	u32 queued = 0, reset_nodes = 0, hubs = 0, free_nodes;
+	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
 
 	(void)arg;
+	if (!kernel_pointer(pool) || pool > 0x8C000000 - K_USBD_ROOT_HUB_POOL_SIZE) {
+		xa_log("usb: root-hub pool invalid %08x; boot rescan skipped\\n", pool);
+		return;
+	}
 	if (!node_pool_free_mask(&free_nodes)) {
-		xa_log("usb: node free list invalid; boot rescan skipped\n");
+		xa_log("usb: node free list invalid; boot rescan skipped\\n");
 		return;
 	}
 
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
+		u32 expected = pool + K_USBD_ROOT_HUB_OFFSET + c * K_USBD_ROOT_HUB_STRIDE;
 		u32 base, end, count, active = 0, live = 0, rec, seen = 0;
 		int safe = 1;
 
-		if (!kernel_pointer(hub))
+		/* The 9199 initializer publishes exactly these four pool objects. */
+		if (hub != expected) {
+			xa_log("usb: root hub %u pointer %08x expected %08x\\n", c, hub, expected);
 			continue;
+		}
 		base = *(volatile u32 *)(hub + 64);
 		end = *(volatile u32 *)(hub + 72);
-		if (!kernel_pointer(base) || !kernel_pointer(end) || end <= base ||
-		    ((end - base) & 15))
+		if (!usbd_data_pointer(base) || !usbd_data_pointer(end) ||
+		    kernel_pointer(base) != kernel_pointer(end) ||
+		    end <= base || ((end - base) & 15)) {
+			xa_log("usb: root hub %u bounds invalid base=%08x end=%08x\\n", c, base, end);
 			continue;
+		}
 		count = (end - base) >> 4;
-		if (!count || count > K_USBD_MAX_PORTS)
+		if (!count || count > K_USBD_MAX_PORTS) {
+			xa_log("usb: root hub %u port count invalid %u\\n", c, count);
 			continue;
+		}
 		hubs++;
 
 		/* Pending records are a null-terminated list at hub+76. */
@@ -474,7 +498,7 @@ static void rescan_boot_ports(void *arg)
 		while (rec && seen++ < K_USBD_MAX_PORT_RECORDS) {
 			u32 index;
 
-			if (!kernel_pointer(rec)) {
+			if (!usbd_data_pointer(rec)) {
 				safe = 0;
 				break;
 			}
@@ -490,7 +514,7 @@ static void rescan_boot_ports(void *arg)
 
 		/* hub+48 holds the current port-record pointer, not a wrapper/context. */
 		rec = *(volatile u32 *)(hub + 48);
-		if (kernel_pointer(rec)) {
+		if (usbd_data_pointer(rec)) {
 			u32 index = *(volatile u8 *)(rec + 13);
 
 			if (index < count)
@@ -511,7 +535,7 @@ static void rescan_boot_ports(void *arg)
 			if ((node_flags & 7) == 5)
 				continue; /* root-hub node */
 			node_state = *(volatile u8 *)(node + 8);
-			node_hub = (node_state >> 6) & 3;
+			node_hub = node_state & 3;
 			node_port = *(volatile u8 *)(node + 13);
 			if (node_hub != c || node_port >= count)
 				continue;
@@ -522,7 +546,7 @@ static void rescan_boot_ports(void *arg)
 			if ((node_state & 0x80) || (active & (1u << node_port)))
 				continue;
 			desc = (const u8 *)pUsbdGetDeviceDescriptor((void *)node);
-			if (!kernel_pointer((u32)desc) || desc[0] < 18 || desc[1] != 1)
+			if (!usbd_data_pointer((u32)desc) || desc[0] < 18 || desc[1] != 1)
 				continue;
 			if ((u16)(desc[8] | (desc[9] << 8)) != ADAPTER_VID)
 				continue;
@@ -551,9 +575,9 @@ static void rescan_boot_ports(void *arg)
 			u32 slot = base + i * 16;
 			u8 flags = *(volatile u8 *)(slot + 8);
 			u32 args[9] = { slot, (flags >> 2) & 7, 0, 0, 0, 0, 0, 0, 0 };
-			u32 slot_hub = (flags >> 6) & 3;
+			u32 slot_hub = flags & 3;
 
-			/* Bit 7 is disconnected; bits 6..7 encode the root-hub index. */
+			/* Bit 7 is the reset/disconnected marker; low 2 bits select this hub. */
 			if ((flags & 0x80) || slot_hub != c ||
 			    (active & (1u << i)) || (live & (1u << i)))
 				continue;
