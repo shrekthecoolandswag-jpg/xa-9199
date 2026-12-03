@@ -14,9 +14,10 @@
 #define ORD_XamInputGetCapabilities 401   /* xam.xex (9199 has no ...GetCapabilitiesEx, ord 685) */
 #define ORD_XamInputSetState 402          /* xam.xex */
 
-/* XamUserBindDeviceCallback is not exported; retail 9199 address, checked before use.
+/* XamUserBindDeviceCallback is not exported. XAM registers it with the kernel at boot, so its
+ * address is read from the kernel's callback table below (a fixed address from the analysed
+ * xam.xex did not match the XAM running on the console), and checked before use.
  * prologue: 7c8b2378 7ca42b78 54ca063f 41820010 (a disconnect flag in r6 picks unbind or bind) */
-#define ADDR_XamUserBind 0x818E2B50
 static const u32 XAM_BIND_SIG[4] = { 0x7c8b2378, 0x7ca42b78, 0x54ca063f, 0x41820010 };
 
 /* The kernel's XAM input callbacks (kernel 9199): XAM registers them at boot, each through
@@ -239,7 +240,8 @@ int xa_xinput_init(void)
 {
 	HANDLE krnl, xam;
 	void *read_state = 0, *caps = 0, *set_state = 0;
-	u32 *bind = (u32 *)ADDR_XamUserBind;
+	u32 *cb = (u32 *)K_XAM_INPUT_CALLBACKS;
+	u32 *bind;
 	int err = 0;
 
 	if (XexGetModuleHandle("xboxkrnl.exe", &krnl) < 0 ||
@@ -256,22 +258,27 @@ int xa_xinput_init(void)
 		       (u32)set_state);
 		return -XA_ENODEV;
 	}
+	bind = (u32 *)cb[4];
+	if ((cb[4] >> 24) != 0x81 || (cb[4] & 3)) {
+		xa_log("xinput: live bind callback not registered yet (table %08x %08x %08x %08x %08x)\n",
+		       cb[0], cb[1], cb[2], cb[3], cb[4]);
+		return -XA_ENODEV;
+	}
 	if (bind[0] != XAM_BIND_SIG[0] || bind[1] != XAM_BIND_SIG[1] || bind[2] != XAM_BIND_SIG[2] ||
 	    bind[3] != XAM_BIND_SIG[3]) {
-		xa_log("xinput: XamUserBindDeviceCallback signature mismatch at %08x (%08x %08x %08x %08x)\n",
-		       (u32)bind, bind[0], bind[1], bind[2], bind[3]);
+		xa_log("xinput: live bind callback %08x has another prologue\n", cb[4]);
+		for (int i = 0; i < 16; i += 4)
+			xa_log("xinput:  +%02x: %08x %08x %08x %08x\n", i * 4, bind[i], bind[i + 1],
+			       bind[i + 2], bind[i + 3]);
+		xa_log("xinput: table %08x %08x %08x %08x %08x\n", cb[0], cb[1], cb[2], cb[3], cb[4]);
 		return -XA_EINVAL;
 	}
 	pXamUserBind = (void *)bind;
 
-	/* the Guide entry, if the table is the one we know (its bind entry is ours) */
-	{
-		u32 *cb = (u32 *)K_XAM_INPUT_CALLBACKS;
-
-		if (cb[4] == ADDR_XamUserBind && (cb[3] >> 24) == 0x81)
-			pGuideCallback = (void *)cb[3];
-		xa_log("xinput: guide callback %08x (bind entry %08x)\n", cb[3], cb[4]);
-	}
+	/* the Guide entry sits next to the bind entry */
+	if ((cb[3] >> 24) == 0x81)
+		pGuideCallback = (void *)cb[3];
+	xa_log("xinput: live bind callback %08x ok, guide callback %08x\n", cb[4], cb[3]);
 
 	/* the XAM thread makes every XAM call from here on */
 	{
