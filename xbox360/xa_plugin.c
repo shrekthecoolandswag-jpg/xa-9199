@@ -96,10 +96,17 @@ struct ldr_entry {
 /* the console's wireless (FF/5D/81) driver entry: flags at +8, add-device at +0x0C */
 #define K_WGC_DRIVER 0x801324F8
 #define K_WGC_ADD_DEVICE 0x800E8A10
-/* The 9199 kernel has no UsbdTitleDriverResetAllUnrecognizedPorts (ordinal 890 is past its
- * last export, 797) and no known way to re-offer a device that was parked as unrecognized
- * before we loaded. So an adapter already plugged in at boot is not claimed: it has to be
- * re-plugged once. Hot-plugging after we load works through the linked class driver. */
+/* 9199 does not export the later ResetAllUnrecognizedPorts helper. We use its own
+ * per-port state machine after identifying connected ports with no live device node. */
+#define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
+#define K_USBD_ADD_PORT 0x800CE548
+#define K_USBD_FREE_NODE_HEAD 0x8014DAD4
+#define K_USBD_NODE_POOL 0x8017BDB0
+#define K_USBD_NODE_SIZE 120
+#define K_USBD_NODE_COUNT 16
+#define K_USBD_ADDRESS_TABLE 0x8014DB40
+#define K_USBD_MAX_PORTS 32
+#define K_USBD_MAX_PORT_RECORDS 32
 #define ORD_UsbdGetDeviceDescriptor 759
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
@@ -486,7 +493,7 @@ static void rescan_boot_ports(void *arg)
 		if (kernel_pointer(ctx) && *(volatile u32 *)ctx == hub) {
 			u32 current = *(volatile u32 *)(ctx + 4);
 
-			if (kernel_pointer(current)) {
+			if (kernel_pointer(current) && current != hub + 104) {
 				u32 index = *(volatile u8 *)(current + 13);
 
 				if (index < count)
