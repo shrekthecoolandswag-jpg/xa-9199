@@ -16,14 +16,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld cmake ninja-build gawk python3-yaml
 
-      - name: Cache OpenXeChain sysroot
+      - name: Restore OpenXeChain sysroot cache
         id: cache-oxc
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Build OpenXeChain & synthxex-patched
+      - name: Build OpenXeChain toolchain
         if: steps.cache-oxc.outputs.cache-hit != 'true'
         run: |
           sudo mkdir -p /opt/openxechain
@@ -32,15 +32,27 @@ jobs:
           git clone --recursive https://github.com/OpenXeChain/buildscript.git /opt/openxechain/src
           git clone https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
           OXC_ROOT=/opt/openxechain PARALLEL=$(nproc) bash /tmp/bridge/toolchain/build-on-pi.sh || { tail -n 80 /opt/openxechain/src/build/build.log; exit 1; }
-          cp -r /opt/openxechain/src/synthxex /tmp/sx
-          cd /tmp/sx/src
-          python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
-          cd /tmp/sx
-          gcc -O2 -Iinclude $(find src include -name '*.c') -o /opt/openxechain/sysroot/bin/synthxex-patched
 
-      - name: Build xa.xex
+      - name: Save OpenXeChain sysroot cache
+        if: always() && steps.cache-oxc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/openxechain/sysroot
+          key: oxc-sysroot-v2
+
+      - name: Build synthxex-patched and xa.xex
         run: |
-          cd xbox360
+          if [ ! -x /opt/openxechain/sysroot/bin/synthxex-patched ]; then
+            git config --global url."https://github.com/".insteadOf git@github.com:
+            [ -d /opt/openxechain/src/synthxex ] || git clone --recursive https://github.com/OpenXeChain/buildscript.git /opt/openxechain/src
+            [ -d /tmp/bridge ] || git clone https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
+            cp -r /opt/openxechain/src/synthxex /tmp/sx
+            cd /tmp/sx/src
+            python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
+            cd /tmp/sx
+            gcc -O2 -DSYNTHXEX_VERSION='"1.0"' -Iinclude $(find src include -name '*.c') -o /opt/openxechain/sysroot/bin/synthxex-patched
+          fi
+          cd "$GITHUB_WORKSPACE/xbox360"
           OXC=/opt/openxechain/sysroot bash build.sh
 
       - name: Upload xa.xex artifact
