@@ -105,6 +105,7 @@ struct ldr_entry {
 #define K_USBD_NODE_POOL 0x8017BDB0
 #define K_USBD_NODE_SIZE 120
 #define K_USBD_NODE_COUNT 16
+#define K_USBD_ADDRESS_TABLE 0x8014DB40
 #define K_USBD_MAX_PORTS 32
 #define K_USBD_MAX_PORT_RECORDS 32
 #define ORD_UsbdGetDeviceDescriptor 759
@@ -443,7 +444,7 @@ static int node_pool_free_mask(u32 *out)
 
 static void rescan_boot_ports(void *arg)
 {
-	u32 queued = 0, hubs = 0, free_nodes;
+	u32 queued = 0, reset_nodes = 0, hubs = 0, free_nodes;
 
 	(void)arg;
 	if (!node_pool_free_mask(&free_nodes)) {
@@ -499,18 +500,49 @@ static void rescan_boot_ports(void *arg)
 		/* Protect all allocated device nodes; type 5 is the root-hub node. */
 		for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
 			u32 node, node_hub, node_port;
-			u8 node_flags;
+			u32 address, mapped;
+			u8 node_flags, node_state;
+			const u8 *desc;
 
 			if (free_nodes & (1u << n))
 				continue;
 			node = K_USBD_NODE_POOL + n * K_USBD_NODE_SIZE;
 			node_flags = *(volatile u8 *)(node + 11);
 			if ((node_flags & 7) == 5)
-				continue;
-			node_hub = (*(volatile u8 *)(node + 8) >> 6) & 3;
+				continue; /* root-hub node */
+			node_state = *(volatile u8 *)(node + 8);
+			node_hub = (node_state >> 6) & 3;
 			node_port = *(volatile u8 *)(node + 13);
-			if (node_hub == c && node_port < count)
-				live |= 1u << node_port;
+			if (node_hub != c || node_port >= count)
+				continue;
+			live |= 1u << node_port;
+
+			/* If boot rejection left the adapter node allocated but removed
+			 * its address mapping, let the exported reset API recover it. */
+			if ((node_state & 0x80) || (active & (1u << node_port)))
+				continue;
+			desc = (const u8 *)pUsbdGetDeviceDescriptor((void *)node);
+			if (!kernel_pointer((u32)desc) || desc[0] < 18 || desc[1] != 1)
+				continue;
+			if ((u16)(desc[8] | (desc[9] << 8)) != ADAPTER_VID)
+				continue;
+			{
+				u16 pid = (u16)(desc[10] | (desc[11] << 8));
+				int match = 0;
+
+				for (u32 a = 0; a < ARRAY_SIZE(adapters); a++)
+					if (adapters[a].pid == pid)
+						match = 1;
+				if (!match)
+					continue;
+			}
+			address = *(volatile u8 *)(node + 10);
+			mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+			if (!mapped) {
+				usbd.reset_device((void *)node, 1);
+				reset_nodes++;
+				xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
+			}
 		}
 
 		for (u32 i = 0; i < count; i++) {
@@ -531,8 +563,8 @@ static void rescan_boot_ports(void *arg)
 			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
 		}
 	}
-	xa_log("usb: boot rescan queued %u untracked connected port(s) across %u hub(s)\n",
-	       queued, hubs);
+	xa_log("usb: boot rescan queued %u untracked port(s), reset %u retained adapter node(s), %u hub(s)\n",
+	       queued, reset_nodes, hubs);
 }
 
 /* ---- controllers --------------------------------------------------------------------------- */
