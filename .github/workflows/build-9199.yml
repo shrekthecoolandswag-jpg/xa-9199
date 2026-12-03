@@ -5,7 +5,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +21,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /opt/openxechain/sysroot
-          key: oxc-sysroot-v1
+          key: oxc-sysroot-v2
 
       - name: Build OpenXeChain & synthxex-patched
         if: steps.cache-oxc.outputs.cache-hit != 'true'
@@ -27,12 +29,10 @@ jobs:
           sudo mkdir -p /opt/openxechain
           sudo chown -R $USER:$USER /opt/openxechain
           git config --global url."https://github.com/".insteadOf git@github.com:
-          git clone --recursive https://github.com/OpenXeChain/buildscript.git /tmp/oxc
+          git clone --recursive https://github.com/OpenXeChain/buildscript.git /opt/openxechain/src
           git clone https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
-          cd /tmp/oxc
-          sed -i 's|CPP="${PREFIX}/bin/clang-cpp"|CPP="${PREFIX}/bin/clang -E"|g' build-toolchain.sh
-          PREFIX=/opt/openxechain/sysroot PARALLEL=$(nproc) bash build-toolchain.sh
-          cp -r /tmp/oxc/synthxex /tmp/sx
+          OXC_ROOT=/opt/openxechain PARALLEL=$(nproc) bash /tmp/bridge/toolchain/build-on-pi.sh || { tail -n 80 /opt/openxechain/src/build/build.log; exit 1; }
+          cp -r /opt/openxechain/src/synthxex /tmp/sx
           cd /tmp/sx/src
           python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
           cd /tmp/sx
