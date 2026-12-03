@@ -25,7 +25,7 @@
 #define GIP_CHUNK_BUF_MAX_LENGTH 0xffff
 
 /* xbdm-writable: 0 = auto, 1 = mask 0f/triggers 0, 2 = mask 03, 3 = mask 0c, 9 = old packet */
-__attribute__((used)) volatile u32 xa_rumble_variant = 2;
+__attribute__((used)) volatile u32 xa_rumble_variant = 3;
 
 #define GIP_STATUS_CONNECTED BIT(7)
 #define GIP_VKEY_LEFT_WIN 0x5b
