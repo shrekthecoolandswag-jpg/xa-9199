@@ -108,7 +108,7 @@ struct ldr_entry {
 #define K_USBD_NODE_SIZE 120
 #define K_USBD_NODE_COUNT 16
 #define K_USBD_ADDRESS_TABLE 0x8014DB40
-#define K_USBD_ADDRESS_COUNT 100
+#define K_USBD_ADDRESS_COUNT 96
 #define K_USBD_RECORD_COUNT 96
 #define K_USBD_RECORD_SIZE 16
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
