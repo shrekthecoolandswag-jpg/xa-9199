@@ -586,7 +586,8 @@ static int usbd_validate_address_table(u32 free_nodes)
 /* Resolve claimed devices from the root port records themselves. Each
  * direct root record stores the USB address at +10; the retail 9199
  * UsbdGetDeviceNode path indexes the address table with that byte. A nonzero
- * table entry means a device object is allocated for that address. */
+ * entry means a device object is allocated. The no-match path at CD7B4 calls
+ * CED00, whose failure cleanup clears that entry at CEE24. */
 static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 				       const u32 root_chain_mask[3],
 				       u32 *mapped_out)
@@ -1674,6 +1675,11 @@ static void start(void)
 	    !check_code(0x800CE5C0, 0x98EB0008) ||
 	    !check_code(0x800CE5E4, 0x992B000D) ||
 	    !check_code(0x800CE5E8, 0x9903000E) ||
+	    !check_code(0x800CD794, 0x2B0B0000) ||
+	    !check_code(0x800CD79C, 0x419A0018) ||
+	    !check_code(0x800CD7B4, 0x3C80C000) ||
+	    !check_code(0x800CD7B8, 0x60840001) ||
+	    !check_code(0x800CD7BC, 0x48001545) ||
 	    !check_code(0x800CE844, 0x8944000A) ||
 	    !check_code(0x800CE84C, 0x396BDB40) ||
 	    !check_code(0x800CE850, 0x554A103E) ||
