@@ -415,8 +415,11 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
  * native path is safer than manually editing the port-record lists.
  */
 
+/* CF678 registers these four root-hub contexts in DCD0 at
+ * pool+0x28C0+i*644. The 24E8/2594/2360/2424 objects are controller
+ * contexts, validated separately through hub+116 below. */
 static const u32 usbd_hub_context_offsets[4] = {
-	0x24e8, 0x2594, 0x2360, 0x2424
+	0x28c0, 0x2b44, 0x2dc8, 0x304c
 };
 static const u32 usbd_hub_record_offsets[4] = {
 	0x32d0, 0x38d0, 0x32d0, 0x38d0
@@ -1624,7 +1627,17 @@ static void start(void)
 	/* KeInitializeDpc creates target=0 DPCs; KeInsertQueueDpc resolves
 	 * target=0 to the current processor. The root-port interrupt callback
 	 * queues its hub DPC with target=0, so it stays on the interrupt's CPU. */
-	if (!check_code(0x80070940, 0x39600000) ||
+	if (!check_code(0x800CF6E8, 0x817CDB38) ||
+	    !check_code(0x800CF6F0, 0x7D7E5A14) ||
+	    !check_code(0x800CF6F4, 0x386B28C0) ||
+	    !check_code(0x800CF6F8, 0x4BFFF1D9) ||
+	    !check_code(0x800CF6FC, 0x3BDE0284) ||
+	    !check_code(0x800CF700, 0x3BBD0001) ||
+	    !check_code(0x800CF704, 0x2B1E0A10) ||
+	    !check_code(0x800CE8E0, 0x396BDCC0) ||
+	    !check_code(0x800CE8E4, 0x5487103A) ||
+	    !check_code(0x800CE8F0, 0x7C67592E) ||
+	    !check_code(0x80070940, 0x39600000) ||
 	    !check_code(0x80070944, 0x9083000C) ||
 	    !check_code(0x8007094C, 0x90A30010) ||
 	    !check_code(0x80070954, 0xB1430000) ||
