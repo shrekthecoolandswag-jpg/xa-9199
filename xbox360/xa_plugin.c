@@ -1615,7 +1615,14 @@ static void start(void)
 	 * 0x800CD36C lis r11,0x8015 / 0x800CD374 addi r30,r11,-0x2518 (the list head) in the walk,
 	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
-	if (!check_code(0x800CD36C, 0x3D608015) || !check_code(0x800CD374, 0x3BCBDAE8) ||
+	if (!check_code(0x800CD360, 0x7D8802A6) ||
+	    !check_code(0x800CD36C, 0x3D608015) ||
+	    !check_code(0x800CD374, 0x3BCBDAE8) ||
+	    !check_code(0x800CD384, 0x817F0014) ||
+	    !check_code(0x800CD390, 0x7D6903A6) ||
+	    !check_code(0x800CD394, 0x4E800421) ||
+	    !check_code(0x800CD3A0, 0x83FF0000) ||
+	    !check_code(0x800CD3A4, 0x7F1FF040) ||
 	    !check_code(K_WGC_DRIVER + 0x0C, K_WGC_ADD_DEVICE) ||
 	    !check_code(K_USBD_MARK_PORT, 0x7D8802A6) ||
 	    !check_code(K_USBD_ADD_PORT, 0x7D8802A6) ||
@@ -1680,6 +1687,9 @@ static void start(void)
 	    !check_code(0x800CD7B4, 0x3C80C000) ||
 	    !check_code(0x800CD7B8, 0x60840001) ||
 	    !check_code(0x800CD7BC, 0x48001545) ||
+	    !check_code(0x800CD7A4, 0x816B000C) ||
+	    !check_code(0x800CD7A8, 0x7D6903A6) ||
+	    !check_code(0x800CD7AC, 0x4E800421) ||
 	    !check_code(0x800CE844, 0x8944000A) ||
 	    !check_code(0x800CE84C, 0x396BDB40) ||
 	    !check_code(0x800CE850, 0x554A103E) ||
