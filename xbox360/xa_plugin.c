@@ -1691,6 +1691,7 @@ static void start(void)
 	    !check_code(0x800CED3C, 0x409A0088) ||
 	    !check_code(0x800CED6C, 0x2F040000) ||
 	    !check_code(0x800CEDC4, 0x2F040000) ||
+	    !check_code(0x800CEDCC, 0x93C70004) ||
 	    !check_code(0x800CEDEC, 0x40820018) ||
 	    !check_code(0x800CEE04, 0x8927000A) ||
 	    !check_code(0x800CEE10, 0x396BDB40) ||
