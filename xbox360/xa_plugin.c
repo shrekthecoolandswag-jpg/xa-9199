@@ -489,85 +489,62 @@ static void usbd_mask_set(u32 mask[3], u32 index)
 	mask[index >> 5] |= 1u << (index & 31);
 }
 
-static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3],
-				  const u32 reserved_mask[3])
+/* Walk one sibling chain and every nested hub's child chain. Ownership is
+ * shared by both roots in a controller pair, so aliases across either tree
+ * are rejected. direct_mask records only immediate children of this root. */
+static int usbd_validate_record_chain(u32 base, u32 head, u32 parent_index,
+				      u32 hub_index, const u32 free_mask[3],
+				      const u32 reserved_mask[3], u32 owned_mask[3],
+				      u32 direct_mask[3], u32 depth)
 {
-	u32 seen[3] = { 0, 0, 0 };
 	u32 count = 0;
 
+	if (depth > 8)
+		return 0;
 	while (head != 0xff) {
 		u32 record;
+		u8 flags, type;
 
 		if (head >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
-		    usbd_mask_test(seen, head) || usbd_mask_test(free_mask, head) ||
+		    usbd_mask_test(owned_mask, head) ||
+		    usbd_mask_test(free_mask, head) ||
 		    usbd_mask_test(reserved_mask, head))
 			return 0;
-		usbd_mask_set(seen, head);
+		usbd_mask_set(owned_mask, head);
+		if (direct_mask)
+			usbd_mask_set(direct_mask, head);
 		record = base + head * K_USBD_RECORD_SIZE;
+		flags = *(volatile u8 *)(record + 8);
+		/* Bit 7 is the kernel's removal-in-progress marker. */
+		if ((flags & 0x80) || (flags & 3) != hub_index ||
+		    *(volatile u8 *)(record + 13) != parent_index)
+			return 0;
+		type = *(volatile u8 *)(record + 11) & 7;
+		if (type == 3 &&
+		    !usbd_validate_record_chain(base,
+						*(volatile u8 *)(record + 14),
+						head, hub_index, free_mask,
+						reserved_mask, owned_mask, 0,
+						depth + 1))
+			return 0;
 		head = *(volatile u8 *)(record + 15);
 	}
 	return 1;
 }
 
-static int usbd_validate_free_list(u32 base, u32 head_pointer,
-				   const u32 reserved_mask[3],
-				   u32 free_mask[3], u32 *free_count)
-{
-	u32 p = *(volatile u32 *)head_pointer;
-	u32 count = 0;
-
-	free_mask[0] = free_mask[1] = free_mask[2] = 0;
-	while (p) {
-		u32 index;
-
-		if (count++ >= K_USBD_RECORD_COUNT ||
-		    !usbd_record_index(p, base, &index) ||
-		    usbd_mask_test(reserved_mask, index) ||
-		    usbd_mask_test(free_mask, index))
-			return 0;
-		usbd_mask_set(free_mask, index);
-		p = *(volatile u32 *)p;
-	}
-	*free_count = count;
-	return 1;
-}
-
 static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 				    u32 hub_index, const u32 free_mask[3],
-				    const u32 reserved_mask[3], u32 chain_mask[3])
+				    const u32 reserved_mask[3], u32 owned_mask[3],
+				    u32 chain_mask[3])
 {
-	u32 seen[3] = { 0, 0, 0 };
-	u32 index = *(volatile u8 *)(root + 14);
-	u32 count = 0;
-
-	while (index != 0xff) {
-		u32 record;
-		u8 flags, type;
-
-		if (index >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
-		    usbd_mask_test(seen, index) || usbd_mask_test(free_mask, index) ||
-		    usbd_mask_test(reserved_mask, index))
-			return 0;
-		usbd_mask_set(seen, index);
-		record = base + index * K_USBD_RECORD_SIZE;
-		flags = *(volatile u8 *)(record + 8);
-		if ((flags & 3) != hub_index ||
-		    *(volatile u8 *)(record + 13) != root_index)
-			return 0;
-		type = *(volatile u8 *)(record + 11) & 7;
-		if (type == 3 &&
-		    !usbd_validate_subchain(base, *(volatile u8 *)(record + 14),
-						free_mask, reserved_mask))
-			return 0;
-		index = *(volatile u8 *)(record + 15);
-	}
-	chain_mask[0] = seen[0];
-	chain_mask[1] = seen[1];
-	chain_mask[2] = seen[2];
-	return 1;
+	chain_mask[0] = chain_mask[1] = chain_mask[2] = 0;
+	return usbd_validate_record_chain(base, *(volatile u8 *)(root + 14),
+					  root_index, hub_index, free_mask,
+					  reserved_mask, owned_mask, chain_mask, 0);
 }
 
 /* Validate every non-empty address-table entry before using it. */
+
 static int usbd_validate_address_table(u32 free_nodes)
 {
 	for (u32 address = 0; address < K_USBD_ADDRESS_COUNT; address++) {
@@ -688,6 +665,7 @@ static void rescan_boot_ports(void *arg)
 		u32 status_change = 0;
 		u32 other_hub_index, other_hub, other_root, other_root_index;
 		u32 reserved_mask[3] = { 0, 0, 0 };
+		u32 owned_mask[3] = { 0, 0, 0 };
 		u32 root_chain_mask[3] = { 0, 0, 0 };
 		u32 other_chain_mask[3] = { 0, 0, 0 };
 
@@ -762,19 +740,33 @@ static void rescan_boot_ports(void *arg)
 		if (!usbd_validate_free_list(base, head_pointer, reserved_mask,
 					     free_mask, &free_count) ||
 		    !usbd_validate_root_chain(base, root, root_index, c,
-					      free_mask, reserved_mask, root_chain_mask) ||
+					      free_mask, reserved_mask, owned_mask,
+					      root_chain_mask) ||
 		    !usbd_validate_root_chain(base, other_root, other_root_index,
 					      other_hub_index, free_mask, reserved_mask,
-					      other_chain_mask)) {
+					      owned_mask, other_chain_mask)) {
 			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
 			continue;
 		}
-		if ((root_chain_mask[0] & other_chain_mask[0]) ||
-		    (root_chain_mask[1] & other_chain_mask[1]) ||
-		    (root_chain_mask[2] & other_chain_mask[2])) {
-			xa_log("usb: hub %u paired root-record chains overlap; skipped\n", c);
-			continue;
+		/* Every record must be accounted for exactly once: reserved root,
+		 * free-list member, or owned by one root/nested-hub chain. */
+		{
+			int complete = 1;
+			for (u32 i = 0; i < K_USBD_RECORD_COUNT; i++) {
+				u32 memberships = usbd_mask_test(reserved_mask, i) +
+					usbd_mask_test(free_mask, i) +
+					usbd_mask_test(owned_mask, i);
+				if (memberships != 1) {
+					complete = 0;
+					break;
+				}
+			}
+			if (!complete) {
+				xa_log("usb: hub %u record pool has unowned/overlapping entries; skipped\\n", c);
+				continue;
+			}
 		}
+
 		if (!usbd_root_record_port_masks(base, c, port_count, root_chain_mask,
 						 &mapped_mask)) {
 			xa_log("usb: hub %u root-port address map inconsistent; skipped\n", c);
