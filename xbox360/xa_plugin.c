@@ -1750,9 +1750,9 @@ static void start(void)
 		goto failed;
 	}
 
-	/* Target byte is processor+1; retail 9199 routes Usbd's DPCs to
-	 * hardware thread 2 (value 3). The root-port DPCs use current-CPU
-	 * targeting, so this is also the processor they must be serialized on. */
+	/* Target byte is processor+1; retail 9199 routes the controller's
+	 * Usbd DPC to hardware thread 2 (value 3). Pin our call DPC there so
+	 * its USB callbacks serialize with the controller's work. */
 	ke_dpc.usbd_processor = *(volatile u8 *)(K_USBD_TIMER_DPC + 3);
 	if (ke_dpc.usbd_processor != 3) {
 		g_xa.state = XA_CODE_MISMATCH;
