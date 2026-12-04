@@ -110,7 +110,6 @@ struct ldr_entry {
 #define K_USBD_ADDRESS_TABLE 0x8014DB40
 #define K_USBD_RECORD_COUNT 96
 #define K_USBD_RECORD_SIZE 16
-#define K_USBD_PORT_REG_INDEX 17
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 #define ORD_XamIsCurrentTitleDash 462
@@ -434,6 +433,9 @@ static const u32 usbd_hub_mmio_bases[4] = {
 	0x7fea3000, 0x7fea5000, 0x7fea2000, 0x7fea4000
 };
 static const u8 usbd_hub_port_counts[4] = { 4, 5, 4, 5 };
+/* The first USB controller's poller uses port register 17; the second
+ * controller's poller uses register 21. Both call the same port-event handler. */
+static const u32 usbd_hub_port_reg_indices[4] = { 17, 17, 21, 21 };
 
 static int node_pool_free_mask(u32 *out)
 {
@@ -778,7 +780,7 @@ static void rescan_boot_ports(void *arg)
 		}
 
 		for (u32 port = 0; port < port_count; port++) {
-			u32 address = port_registers + (K_USBD_PORT_REG_INDEX + port) * 4;
+			u32 address = port_registers + (usbd_hub_port_reg_indices[c] + port) * 4;
 			u32 status = usbd_read_port_status(address);
 
 			/* Mirror the retail poller: W1C the connection-change bit, then
@@ -1644,6 +1646,33 @@ static void start(void)
 	    !check_code(0x800D64DC, 0x93DF0074) ||
 	    !check_code(0x800D64E8, 0x993F0068) ||
 	    !check_code(0x800D64F0, 0x4BFF8409) ||
+	    !check_code(0x800D64FC, 0x388B62D8) ||
+	    !check_code(0x800D6500, 0x387F0014) ||
+	    !check_code(0x800D6504, 0x4BF9A43D) ||
+	    !check_code(0x800D62D8, 0x7D8802A6) ||
+	    !check_code(0x800D6478, 0x4BFFDB21) ||
+	    !check_code(0x800D3944, 0x989F006A) ||
+	    !check_code(0x800D3948, 0x90BF0044) ||
+	    !check_code(0x800D394C, 0x90DF0040) ||
+	    !check_code(0x800D3950, 0x93DF0070) ||
+	    !check_code(0x800D3954, 0x915F0074) ||
+	    !check_code(0x800D3960, 0x993F0068) ||
+	    !check_code(0x800D3964, 0x4BFFAF95) ||
+	    !check_code(0x800D3970, 0x388B3538) ||
+	    !check_code(0x800D3974, 0x387F0014) ||
+	    !check_code(0x800D3978, 0x4BF9CFC9) ||
+	    !check_code(0x800D3990, 0x388B35E0) ||
+	    !check_code(0x800D3998, 0x4BF9ACE1) ||
+	    !check_code(0x800D3468, 0x7D8802A6) ||
+	    !check_code(0x800D3474, 0x7C7D1B78) ||
+	    !check_code(0x800D3480, 0x897D0068) ||
+	    !check_code(0x800D3484, 0x815D0070) ||
+	    !check_code(0x800D348C, 0x397F0015) ||
+	    !check_code(0x800D3498, 0x7FC0DC2C) ||
+	    !check_code(0x800D3528, 0x4BFFB6E9) ||
+	    !check_code(0x800D3538, 0x7D8802A6) ||
+	    !check_code(0x800D354C, 0x3BE3FFEC) ||
+	    !check_code(0x800D35C4, 0x4BFFFEA5) ||
 	    !check_code(0x80070940, 0x39600000) ||
 	    !check_code(0x80070944, 0x9083000C) ||
 	    !check_code(0x8007094C, 0x90A30010) ||
