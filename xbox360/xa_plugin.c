@@ -103,7 +103,8 @@ struct ldr_entry {
 #define ORD_UsbdGetDeviceDescriptor 759
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
-#define HOOK_DELAY_MS 30000
+#define ORD_XamIsCurrentTitleDash 462
+#define DASHBOARD_SETTLE_MS 1500
 
 /* after the firmware starts, how long the 360 gets to notice the chip re-enumerating */
 #define REENUMERATE_WAIT_MS 1000
@@ -831,22 +832,6 @@ static void drain_rx(void)
 	g_xa.rx_errors = xa_rx_errors + xa_rx_dropped;
 }
 
-/* Experiment for the Xbox One S pad (045e:02ea): Linux xpad sends it an extra power message
- * over USB (05 20 seq 0f 06), for pads that were used over Bluetooth. Not known to affect
- * rumble. Here the payload is zero-padded to the 15 bytes the header declares. */
-static void one_s_init(struct gip_client *gc)
-{
-	u8 pkt[4 + 15] = { 0x05, 0x20, 0x00, 0x0f, 0x06 };
-	int err;
-
-	if (gc->vendor != 0x045E || gc->product != 0x02EA)
-		return;
-	while (!pkt[2]) /* sequence numbers are never zero */
-		pkt[2] = gc->sequence++;
-	err = xa_dongle_send(gc->xc, pkt, sizeof(pkt), XA_DONGLE_QUEUE_DATA);
-	xa_log("one s init: sent, result %d\n", err);
-}
-
 /* Diagnostic: one 1.5 s buzz, 3 s after a controller is first seen in a slot, with no game
  * involved. Felt: the radio path and the controller handle our rumble packet. */
 #define TEST_WAIT_MS 3000
@@ -860,7 +845,6 @@ static void rumble_test(struct gip_client *gc, int slot)
 	if (phase[slot] == 0) {
 		since[slot] = now;
 		phase[slot] = 1;
-		one_s_init(gc);
 	} else if (phase[slot] == 1 && now - since[slot] >= TEST_WAIT_MS) {
 		since[slot] = now;
 		phase[slot] = 2;
@@ -992,6 +976,34 @@ static void raise_priority(void)
 	       kt[KTHREAD_PRIORITY_MAX]);
 }
 
+/* XAM export 462 reports whether the current title is the dashboard. This replaces
+ * a blind 30-second delay. XNotify is unsafe while the dashboard UI heap is coming up,
+ * so allow a short settling period after the dashboard state becomes active. */
+static bool wait_for_dashboard(void)
+{
+	typedef u32 (*is_current_title_dash_t)(void);
+	HANDLE xam;
+	void *fn = 0;
+
+	for (unsigned int ms = 0; ms < BOOT_RETRY_MS; ms += 250) {
+		if (XexGetModuleHandle("xam.xex", &xam) >= 0) {
+			fn = 0;
+			XexGetProcedureAddress(xam, ORD_XamIsCurrentTitleDash, &fn);
+			if (fn && ((is_current_title_dash_t)fn)()) {
+				xa_log("xa: dashboard detected; settling for %u ms\n", DASHBOARD_SETTLE_MS);
+				flush_log(true);
+				wait_ms(DASHBOARD_SETTLE_MS);
+				return true;
+			}
+		}
+		wait_ms(250);
+	}
+	/* Keep the old 30-second safety fallback for unusual/custom dashboard setups. */
+	xa_log("xa: dashboard signal not seen within %u ms; using fallback\n", BOOT_RETRY_MS);
+	flush_log(true);
+	return false;
+}
+
 BODY u32 XaThreadC(void *context)
 {
 	if (context) { /* start() gave up: all that is left to do is to say why */
@@ -1006,20 +1018,20 @@ BODY u32 XaThreadC(void *context)
 	if (XA_STAGE < 5)
 		for (;;)
 			wait_ms(1000);
-	/* bring-up on 9199: hook only once the dashboard is up, so that a bad hook shows as a
-	 * freeze there, with the log saved, instead of a hang on the boot logo */
+	/* Use XAM's dashboard-state signal rather than guessing with a fixed delay. */
 	if (XA_STAGE >= 6) {
-		xa_log("xa: hooks go in after %u s\n", HOOK_DELAY_MS / 1000);
+		xa_log("xa: waiting for dashboard-ready signal\n");
 		flush_log(true);
-		wait_ms(HOOK_DELAY_MS);
+		wait_for_dashboard();
 	}
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	{
 		int err;
 
 		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
-		     ms += 1000)
-			wait_ms(1000);
+		     ms += 250) {
+			wait_ms(250);
+		}
 		xa_log("xa: xinput setup result %d\n", err);
 		flush_log(true);
 	}
