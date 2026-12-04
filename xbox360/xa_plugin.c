@@ -528,7 +528,7 @@ static int usbd_validate_free_list(u32 base, u32 head_pointer,
 
 static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 				    u32 hub_index, const u32 free_mask[3],
-				    const u32 reserved_mask[3])
+				    const u32 reserved_mask[3], u32 chain_mask[3])
 {
 	u32 seen[3] = { 0, 0, 0 };
 	u32 index = *(volatile u8 *)(root + 14);
@@ -555,6 +555,9 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 			return 0;
 		index = *(volatile u8 *)(record + 15);
 	}
+	chain_mask[0] = seen[0];
+	chain_mask[1] = seen[1];
+	chain_mask[2] = seen[2];
 	return 1;
 }
 
@@ -581,15 +584,17 @@ static int usbd_validate_address_table(u32 free_nodes)
 	return 1;
 }
 
-static int usbd_device_port_masks(u32 hub_index, u32 port_count, u32 free_nodes,
+static int usbd_device_port_masks(u32 base, u32 hub_index, u32 root_index,
+				  u32 port_count, u32 free_nodes,
+				  const u32 root_chain_mask[3],
 				  u32 *mapped_out, u32 *blocked_out)
 {
 	u32 mapped_mask = 0, blocked_mask = 0;
 
 	for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-		u32 node, address, mapped;
-		u8 flags, state, type;
-		u32 node_hub, node_port;
+		u32 node, address, mapped, slot_index, slot, port;
+		u8 flags, state, type, slot_flags;
+		u32 node_hub;
 
 		if (free_nodes & (1u << n))
 			continue;
@@ -600,19 +605,36 @@ static int usbd_device_port_masks(u32 hub_index, u32 port_count, u32 free_nodes,
 			continue; /* root-hub device node */
 		state = *(volatile u8 *)(node + 8);
 		node_hub = state & 3;
-		node_port = *(volatile u8 *)(node + 13);
-		if (node_hub != hub_index || node_port >= port_count)
+		if (node_hub != hub_index)
 			continue;
+
+		/* Device-node +13 is an index into the 96-record pool, not a
+		 * physical port number. Direct root-port records are in this chain;
+		 * their +8 bits 2..4 contain the actual root-port number. */
+		slot_index = *(volatile u8 *)(node + 13);
+		if (slot_index >= K_USBD_RECORD_COUNT)
+			return 0;
+		if (!usbd_mask_test(root_chain_mask, slot_index))
+			continue; /* downstream-hub record; this pass handles root ports */
+		slot = base + slot_index * K_USBD_RECORD_SIZE;
+		slot_flags = *(volatile u8 *)(slot + 8);
+		if ((slot_flags & 3) != hub_index ||
+		    *(volatile u8 *)(slot + 13) != root_index)
+			return 0;
+		port = (slot_flags >> 2) & 7;
+		if (port >= port_count)
+			continue;
+
 		address = *(volatile u8 *)(node + 10);
 		if (address >= 128)
 			return 0;
 		mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 		if (mapped == node) {
-			mapped_mask |= 1u << node_port;
+			mapped_mask |= 1u << port;
 		} else if (!mapped) {
 			/* Address zero and the kernel's bit-7 reset state are transient. */
 			if ((state & 0x80) || address == 0)
-				blocked_mask |= 1u << node_port;
+				blocked_mask |= 1u << port;
 		} else {
 			return 0;
 		}
@@ -665,6 +687,8 @@ static void rescan_boot_ports(void *arg)
 		u32 status_change = 0;
 		u32 other_hub_index, other_hub, other_root, other_root_index;
 		u32 reserved_mask[3] = { 0, 0, 0 };
+		u32 root_chain_mask[3] = { 0, 0, 0 };
+		u32 other_chain_mask[3] = { 0, 0, 0 };
 
 		if (!hub) {
 			busy = 1;
@@ -737,13 +761,15 @@ static void rescan_boot_ports(void *arg)
 		if (!usbd_validate_free_list(base, head_pointer, reserved_mask,
 					     free_mask, &free_count) ||
 		    !usbd_validate_root_chain(base, root, root_index, c,
-					      free_mask, reserved_mask) ||
+					      free_mask, reserved_mask, root_chain_mask) ||
 		    !usbd_validate_root_chain(base, other_root, other_root_index,
-					      other_hub_index, free_mask, reserved_mask)) {
+					      other_hub_index, free_mask, reserved_mask,
+					      other_chain_mask)) {
 			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
 			continue;
 		}
-		if (!usbd_device_port_masks(c, port_count, free_nodes,
+		if (!usbd_device_port_masks(base, c, root_index, port_count,
+					    free_nodes, root_chain_mask,
 					    &mapped_mask, &blocked_mask)) {
 			xa_log("usb: hub %u device-node map inconsistent; skipped\n", c);
 			continue;
@@ -1652,6 +1678,17 @@ static void start(void)
 	    !check_code(0x800CF7C4, 0x387F2594) ||
 	    !check_code(0x800CF7FC, 0x387F2360) ||
 	    !check_code(0x800CF834, 0x387F2424) ||
+	    !check_code(0x800CF408, 0x8963000D) ||
+	    !check_code(0x800CF40C, 0x81480040) ||
+	    !check_code(0x800CF410, 0x556B203E) ||
+	    !check_code(0x800CF414, 0x7C6B5214) ||
+	    !check_code(0x800CF434, 0x8943000D) ||
+	    !check_code(0x800CF438, 0x554A203E) ||
+	    !check_code(0x800CF440, 0x7FEA4A14) ||
+	    !check_code(0x800CE5B4, 0x508716FA) ||
+	    !check_code(0x800CE5C0, 0x98EB0008) ||
+	    !check_code(0x800CE5E4, 0x992B000D) ||
+	    !check_code(0x800CE5E8, 0x9903000E) ||
 	    !check_code(0x800D3FB8, 0x7D00542C) ||
 	    !check_code(0x800D3FDC, 0x7D00552C) ||
 	    !check_code(0x800D3FE0, 0x7C0006AC) ||

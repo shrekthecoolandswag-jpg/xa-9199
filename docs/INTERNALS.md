@@ -75,7 +75,10 @@ The 9199 root-hub table is at `0x8014DCD0`; its four contexts are published at o
 offset `0x32D0` and free-list head at `0x4BD0`. Hubs 1 and 3 share the pool at
 `0x38D0` and head at `0x4BD4`. The 16-entry, 120-byte device-node pool is at
 `0x8017BDB0`, with free-list head at `0x8014DAD4`. The USB address table at
-`0x8014DB40` maps assigned addresses to device-node pointers.
+`0x8014DB40` maps assigned addresses to device-node pointers. A device node's
+`+13` field indexes its 16-byte port record in the 96-entry pool; that record's
+`+8` flags carry the root-port number in bits 2–4. It is not safe to treat the
+device node's `+13` byte as the physical root-port number.
 
 The root-hub context fields used here are `+48` current record, `+64` port-record
 pool, `+68` pointer to its free-list head, `+72` root node, `+76` pending-record
