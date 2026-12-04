@@ -215,6 +215,7 @@ static struct {
 	u8 *data;
 	u32 len;
 } g_fw[ARRAY_SIZE(adapters)];
+static volatile u32 g_driver_linked = 0;
 static volatile u32 g_boot_rescan_done = 0;
 static volatile u32 g_boot_rescan_busy = 0;
 static volatile u32 g_boot_rescan_attempted[4] = { 0, 0, 0, 0 };
@@ -394,6 +395,8 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 	BARRIER(); /* the entry is complete before Usbd can reach it */
 	head->flink->blink = &g_driver;
 	head->flink = &g_driver;
+	BARRIER();
+	g_driver_linked = 1;
 	g_xa.state = XA_WAITING;
 }
 
@@ -1502,12 +1505,22 @@ BODY u32 XaThreadC(void *context)
 		}
 	}
 
-	/* The class driver is linked. Run the native 9199 root-hub event path on Usbd's DPC. */
+	/* Do not synthesize a port event until the class-driver link DPC has
+	 * published the entry into the retail Usbd list. */
+	for (unsigned int ms = 0; ms < 10000 && !g_driver_linked; ms += 10)
+		wait_ms(10);
+	if (!g_driver_linked) {
+		xa_log("usb: class-driver link DPC did not complete; refusing boot rescan\n");
+		g_xa.state = XA_FAILED;
+		for (;;)
+			wait_ms(1000);
+	}
+	/* Run the native 9199 root-hub event path on Usbd's DPC. */
 	xa_log("xa: rescanning connected USB ports left unclaimed at boot\n");
 	for (u32 c = 0; c < 4; c++)
 		g_boot_rescan_attempted[c] = 0;
 	BARRIER();
-	for (unsigned int attempt = 0; attempt < 4; attempt++) {
+	for (unsigned int attempt = 0; attempt < 120; attempt++) {
 		g_boot_rescan_done = 0;
 		g_boot_rescan_busy = 0;
 		BARRIER();
@@ -1521,7 +1534,7 @@ BODY u32 XaThreadC(void *context)
 		}
 		if (!g_boot_rescan_busy)
 			break;
-		if (attempt != 3)
+		if (attempt != 119)
 			wait_ms(250);
 	}
 	xa_log("xa: waiting for an adapter\n");
