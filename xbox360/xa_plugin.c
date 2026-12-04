@@ -762,6 +762,12 @@ static void rescan_boot_ports(void *arg)
 			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
 			continue;
 		}
+		if ((root_chain_mask[0] & other_chain_mask[0]) ||
+		    (root_chain_mask[1] & other_chain_mask[1]) ||
+		    (root_chain_mask[2] & other_chain_mask[2])) {
+			xa_log("usb: hub %u paired root-record chains overlap; skipped\n", c);
+			continue;
+		}
 		if (!usbd_root_record_port_masks(base, c, port_count, root_chain_mask,
 						 &mapped_mask)) {
 			xa_log("usb: hub %u root-port address map inconsistent; skipped\n", c);
