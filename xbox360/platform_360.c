@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * platform.h on the Xbox 360 (kernel 17559), plus the few libc pieces the core needs.
+ * Xbox 360 retail kernel 9199 platform layer, plus the few libc pieces the core needs.
  * newlib's malloc and stdio aren't usable in a system DLL without crt0, so allocation
  * goes to the kernel pool and formatting is done here.
  */
