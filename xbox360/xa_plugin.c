@@ -712,6 +712,14 @@ static void rescan_boot_ports(void *arg)
 		usbd_mask_set(reserved_mask, root_index);
 		usbd_mask_set(reserved_mask, other_root_index);
 
+		/* The paired controller context shares the same record pool; neither
+		 * half of the pair may have a live state-machine queue. */
+		if (*(volatile u32 *)(other_hub + 48) || *(volatile u32 *)(other_hub + 76)) {
+			xa_log("usb: hub %u paired enumeration busy; retry later\n", c);
+			busy = 1;
+			continue;
+		}
+
 		/* Do not synthesize an event while the kernel is already enumerating. */
 		if (*(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76)) {
 			xa_log("usb: hub %u enumeration busy; retry later\n", c);
@@ -721,7 +729,9 @@ static void rescan_boot_ports(void *arg)
 		if (!usbd_validate_free_list(base, head_pointer, reserved_mask,
 					     free_mask, &free_count) ||
 		    !usbd_validate_root_chain(base, root, root_index, c,
-					      free_mask, reserved_mask)) {
+					      free_mask, reserved_mask) ||
+		    !usbd_validate_root_chain(base, other_root, other_root_index,
+					      other_hub_index, free_mask, reserved_mask)) {
 			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
 			continue;
 		}
@@ -1604,7 +1614,27 @@ static void start(void)
 	    !check_code(0x800CEE10, 0x396BDB40) ||
 	    !check_code(0x800CEE24, 0x7FC9592E) ||
 	    !check_code(0x800CEE48, 0x8943000A) ||
-	    !check_code(0x800CEE5C, 0x7D6A582E))
+	    !check_code(0x800CEE5C, 0x7D6A582E) ||
+	    !check_code(0x800CF70C, 0x3BDF32D0) ||
+	    !check_code(0x800CF710, 0x3BBF4BD0) ||
+	    !check_code(0x800CF720, 0x3B9F38D0) ||
+	    !check_code(0x800CF724, 0x3B7F4BD4) ||
+	    !check_code(0x800CF75C, 0x395F2200) ||
+	    !check_code(0x800CF7A0, 0x395F2240) ||
+	    !check_code(0x800CF7D8, 0x395F2000) ||
+	    !check_code(0x800CF810, 0x395F2100) ||
+	    !check_code(0x800CF774, 0x60E73000) ||
+	    !check_code(0x800CF7B0, 0x60E75000) ||
+	    !check_code(0x800CF7E8, 0x60E72000) ||
+	    !check_code(0x800CF820, 0x60E74000) ||
+	    !check_code(0x800CF764, 0x39200004) ||
+	    !check_code(0x800CF7A4, 0x39200005) ||
+	    !check_code(0x800CF7DC, 0x39200004) ||
+	    !check_code(0x800CF814, 0x39200005) ||
+	    !check_code(0x800CF78C, 0x387F24E8) ||
+	    !check_code(0x800CF7C4, 0x387F2594) ||
+	    !check_code(0x800CF7FC, 0x387F2360) ||
+	    !check_code(0x800CF834, 0x387F2424))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
