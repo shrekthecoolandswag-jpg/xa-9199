@@ -649,15 +649,9 @@ static void rescan_boot_ports(void *arg)
 		xa_log("usb: 9199 root-hub pool invalid %08x; rescan skipped\n", pool);
 		goto done;
 	}
-	if (!node_pool_free_mask(&free_nodes) ||
-	    !usbd_validate_address_table(free_nodes)) {
-		xa_log("usb: 9199 device-node/address table validation failed; rescan skipped\n");
-		goto done;
-	}
-
 	/* The address table is global. Wait until all four root contexts are
-	 * idle so a default-address enumeration on another controller cannot
-	 * race the synthetic port events below. */
+	 * idle before inspecting the shared device-object free list/table or
+	 * synthesising any port event. */
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
 		if (hub != pool + usbd_hub_context_offsets[c]) {
@@ -670,6 +664,12 @@ static void rescan_boot_ports(void *arg)
 			busy = 1;
 			goto done;
 		}
+	}
+
+	if (!node_pool_free_mask(&free_nodes) ||
+	    !usbd_validate_address_table(free_nodes)) {
+		xa_log("usb: 9199 device-node/address table validation failed; rescan skipped\n");
+		goto done;
 	}
 
 	for (u32 c = 0; c < 4; c++) {
