@@ -1,5 +1,8 @@
 name: Build xa.xex (9199)
 on:
+  push:
+    branches:
+      - fix/controller-reconnect-complete
   workflow_dispatch:
 
 jobs:
