@@ -103,10 +103,6 @@ struct ldr_entry {
 #define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
 #define K_USBD_PORT_EVENT 0x800CEC10
-#define K_USBD_FREE_NODE_HEAD 0x8014DAD4
-#define K_USBD_NODE_POOL 0x8017BDB0
-#define K_USBD_NODE_SIZE 120
-#define K_USBD_NODE_COUNT 16
 #define K_USBD_ADDRESS_TABLE 0x8014DB40
 #define K_USBD_ADDRESS_COUNT 96
 #define K_USBD_RECORD_COUNT 96
@@ -441,33 +437,6 @@ static const u8 usbd_hub_port_counts[4] = { 4, 5, 4, 5 };
  * controller's poller uses register 21. Both call the same port-event handler. */
 static const u32 usbd_hub_port_reg_indices[4] = { 17, 17, 21, 21 };
 
-static int node_pool_free_mask(u32 *out)
-{
-	u32 p = *(volatile u32 *)K_USBD_FREE_NODE_HEAD;
-	u32 mask = 0, seen = 0;
-
-	while (p && seen < K_USBD_NODE_COUNT) {
-		u32 offset, index;
-
-		if (p < K_USBD_NODE_POOL ||
-		    p >= K_USBD_NODE_POOL + K_USBD_NODE_COUNT * K_USBD_NODE_SIZE)
-			return 0;
-		offset = p - K_USBD_NODE_POOL;
-		if (offset % K_USBD_NODE_SIZE)
-			return 0;
-		index = offset / K_USBD_NODE_SIZE;
-		if (mask & (1u << index))
-			return 0;
-		mask |= 1u << index;
-		p = *(volatile u32 *)(p + 4);
-		seen++;
-	}
-	if (p)
-		return 0;
-	*out = mask;
-	return 1;
-}
-
 static int usbd_record_index(u32 p, u32 base, u32 *index)
 {
 	u32 offset;
@@ -570,34 +539,6 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 					  reserved_mask, owned_mask, chain_mask, 0);
 }
 
-/* Validate every non-empty address-table entry before using it. */
-
-static int usbd_validate_address_table(u32 free_nodes)
-{
-	u32 seen_nodes = 0;
-
-	for (u32 address = 0; address < K_USBD_ADDRESS_COUNT; address++) {
-		u32 node = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-		u32 offset, index;
-
-		if (!node)
-			continue;
-		if (node < K_USBD_NODE_POOL ||
-		    node >= K_USBD_NODE_POOL + K_USBD_NODE_COUNT * K_USBD_NODE_SIZE)
-			return 0;
-		offset = node - K_USBD_NODE_POOL;
-		if (offset % K_USBD_NODE_SIZE)
-			return 0;
-		index = offset / K_USBD_NODE_SIZE;
-		if ((free_nodes & (1u << index)) ||
-		    (seen_nodes & (1u << index)) ||
-		    *(volatile u8 *)(node + 10) != address)
-			return 0;
-		seen_nodes |= 1u << index;
-	}
-	return 1;
-}
-
 /* Resolve claimed devices from the root port records themselves. Each
  * direct root record stores the USB address at +10; the retail 9199
  * UsbdGetDeviceNode path indexes the address table with that byte. A nonzero
@@ -664,7 +605,6 @@ static void rescan_boot_ports(void *arg)
 {
 	u32 queued = 0, hubs = 0, busy = 0;
 	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
-	u32 free_nodes;
 
 	(void)arg;
 	if (pool < 0xe0000000 ||
@@ -688,12 +628,6 @@ static void rescan_boot_ports(void *arg)
 			busy = 1;
 			goto done;
 		}
-	}
-
-	if (!node_pool_free_mask(&free_nodes) ||
-	    !usbd_validate_address_table(free_nodes)) {
-		xa_log("usb: 9199 device-object/address table validation failed; rescan skipped\n");
-		goto done;
 	}
 
 	for (u32 c = 0; c < 4; c++) {
