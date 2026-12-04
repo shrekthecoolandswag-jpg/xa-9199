@@ -630,6 +630,13 @@ static u32 usbd_read_port_status(u32 address)
 	return value;
 }
 
+static void usbd_clear_port_change(u32 address, u32 status)
+{
+	/* The retail poller writes PORTSC back and eieio's to clear CSC. */
+	__asm__ volatile("stwbrx %0,0,%1\n\teieio" ::
+			 "r"(status), "r"(address) : "memory");
+}
+
 static void rescan_boot_ports(void *arg)
 {
 	u32 queued = 0, hubs = 0, busy = 0;
@@ -742,10 +749,13 @@ static void rescan_boot_ports(void *arg)
 		}
 
 		for (u32 port = 0; port < port_count; port++) {
-			u32 status = usbd_read_port_status(
-				port_registers + (K_USBD_PORT_REG_INDEX + port) * 4);
-			/* CSC set means the kernel has not finished handling this edge. */
+			u32 address = port_registers + (K_USBD_PORT_REG_INDEX + port) * 4;
+			u32 status = usbd_read_port_status(address);
+
+			/* Mirror the retail poller: W1C the connection-change bit, then
+			 * leave this port for the next stable-status pass. */
 			if (status & 2) {
+				usbd_clear_port_change(address, status);
 				status_change = 1;
 				continue;
 			}
@@ -1634,7 +1644,11 @@ static void start(void)
 	    !check_code(0x800CF78C, 0x387F24E8) ||
 	    !check_code(0x800CF7C4, 0x387F2594) ||
 	    !check_code(0x800CF7FC, 0x387F2360) ||
-	    !check_code(0x800CF834, 0x387F2424))
+	    !check_code(0x800CF834, 0x387F2424) ||
+	    !check_code(0x800D3FB8, 0x7D00542C) ||
+	    !check_code(0x800D3FDC, 0x7D00552C) ||
+	    !check_code(0x800D3FE0, 0x7C0006AC) ||
+	    !check_code(0x800D3FFC, 0x4BFFAC14))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
