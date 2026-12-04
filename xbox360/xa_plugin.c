@@ -415,11 +415,10 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
  * native path is safer than manually editing the port-record lists.
  */
 
-/* CF678 registers these four root-hub contexts in DCD0 at
- * pool+0x28C0+i*644. The 24E8/2594/2360/2424 objects are controller
- * contexts, validated separately through hub+116 below. */
+/* DCC0 holds root-node objects at pool+0x28C0+i*644. DCD0, which
+ * this code reads, holds the controller contexts registered by D6490. */
 static const u32 usbd_hub_context_offsets[4] = {
-	0x28c0, 0x2b44, 0x2dc8, 0x304c
+	0x24e8, 0x2594, 0x2360, 0x2424
 };
 static const u32 usbd_hub_record_offsets[4] = {
 	0x32d0, 0x38d0, 0x32d0, 0x38d0
@@ -1637,6 +1636,13 @@ static void start(void)
 	    !check_code(0x800CE8E0, 0x396BDCC0) ||
 	    !check_code(0x800CE8E4, 0x5487103A) ||
 	    !check_code(0x800CE8F0, 0x7C67592E) ||
+	    !check_code(0x800D64CC, 0x9B9F006A) ||
+	    !check_code(0x800D64D0, 0x90BF0044) ||
+	    !check_code(0x800D64D4, 0x90DF0040) ||
+	    !check_code(0x800D64D8, 0x93BF0070) ||
+	    !check_code(0x800D64DC, 0x93DF0074) ||
+	    !check_code(0x800D64E8, 0x993F0068) ||
+	    !check_code(0x800D64F0, 0x4BFF8409) ||
 	    !check_code(0x80070940, 0x39600000) ||
 	    !check_code(0x80070944, 0x9083000C) ||
 	    !check_code(0x8007094C, 0x90A30010) ||
