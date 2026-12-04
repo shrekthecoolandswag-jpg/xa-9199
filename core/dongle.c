@@ -65,8 +65,14 @@ static void pairing_scan(struct xa_dongle *dongle, u64 now)
 
 	dongle->scan_idx = (dongle->scan_idx + 1) % XA_MT_NUM_CHANNELS;
 	chan = &dongle->mt.channels[dongle->scan_idx];
-	if (!xa_mt_switch_channel(&dongle->mt, chan))
+	if (!xa_mt_switch_channel(&dongle->mt, chan)) {
 		dongle->mt.channel = chan;
+		/* The Microsoft beacon advertises the current channel in its vendor IE.
+		 * Refresh it after every hop so controllers tune to the channel we're on. */
+		if (xa_mt_set_pairing(&dongle->mt, true))
+			xa_log("dongle: failed to refresh pairing beacon on channel %u\n",
+			       chan->index);
+	}
 	if (xa_debug)
 		xa_log("dongle: pairing scan on channel %u\n", chan->index);
 	dongle->last_wlan_rx = now;
