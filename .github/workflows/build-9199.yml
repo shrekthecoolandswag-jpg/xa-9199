@@ -1,6 +1,5 @@
 name: Build xa.xex (9199)
 on:
-  push:
   workflow_dispatch:
 
 jobs:
