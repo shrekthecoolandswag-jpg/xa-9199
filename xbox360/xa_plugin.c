@@ -482,7 +482,8 @@ static void usbd_mask_set(u32 mask[3], u32 index)
 	mask[index >> 5] |= 1u << (index & 31);
 }
 
-static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3])
+static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3],
+				  const u32 reserved_mask[3])
 {
 	u32 seen[3] = { 0, 0, 0 };
 	u32 count = 0;
@@ -491,7 +492,8 @@ static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3])
 		u32 record;
 
 		if (head >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
-		    usbd_mask_test(seen, head) || usbd_mask_test(free_mask, head))
+		    usbd_mask_test(seen, head) || usbd_mask_test(free_mask, head) ||
+		    usbd_mask_test(reserved_mask, head))
 			return 0;
 		usbd_mask_set(seen, head);
 		record = base + head * K_USBD_RECORD_SIZE;
@@ -500,7 +502,8 @@ static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3])
 	return 1;
 }
 
-static int usbd_validate_free_list(u32 base, u32 head_pointer, u32 root_index,
+static int usbd_validate_free_list(u32 base, u32 head_pointer,
+				   const u32 reserved_mask[3],
 				   u32 free_mask[3], u32 *free_count)
 {
 	u32 p = *(volatile u32 *)head_pointer;
@@ -511,7 +514,8 @@ static int usbd_validate_free_list(u32 base, u32 head_pointer, u32 root_index,
 		u32 index;
 
 		if (count++ >= K_USBD_RECORD_COUNT ||
-		    !usbd_record_index(p, base, &index) || index == root_index ||
+		    !usbd_record_index(p, base, &index) ||
+		    usbd_mask_test(reserved_mask, index) ||
 		    usbd_mask_test(free_mask, index))
 			return 0;
 		usbd_mask_set(free_mask, index);
@@ -522,7 +526,8 @@ static int usbd_validate_free_list(u32 base, u32 head_pointer, u32 root_index,
 }
 
 static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
-				    u32 hub_index, const u32 free_mask[3])
+				    u32 hub_index, const u32 free_mask[3],
+				    const u32 reserved_mask[3])
 {
 	u32 seen[3] = { 0, 0, 0 };
 	u32 index = *(volatile u8 *)(root + 14);
@@ -533,7 +538,8 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 		u8 flags, type;
 
 		if (index >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
-		    usbd_mask_test(seen, index) || usbd_mask_test(free_mask, index))
+		    usbd_mask_test(seen, index) || usbd_mask_test(free_mask, index) ||
+		    usbd_mask_test(reserved_mask, index))
 			return 0;
 		usbd_mask_set(seen, index);
 		record = base + index * K_USBD_RECORD_SIZE;
@@ -543,7 +549,8 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 			return 0;
 		type = *(volatile u8 *)(record + 11) & 7;
 		if (type == 3 &&
-		    !usbd_validate_subchain(base, *(volatile u8 *)(record + 14), free_mask))
+		    !usbd_validate_subchain(base, *(volatile u8 *)(record + 14),
+						free_mask, reserved_mask))
 			return 0;
 		index = *(volatile u8 *)(record + 15);
 	}
@@ -648,6 +655,8 @@ static void rescan_boot_ports(void *arg)
 		u32 port_registers, controller, free_count, free_mask[3];
 		u32 mapped_mask, blocked_mask, connected_mask = 0, candidate_mask;
 		u32 status_change = 0;
+		u32 other_hub_index, other_hub, other_root, other_root_index;
+		u32 reserved_mask[3] = { 0, 0, 0 };
 
 		if (!hub) {
 			busy = 1;
@@ -678,15 +687,41 @@ static void rescan_boot_ports(void *arg)
 			continue;
 		}
 
+		/* The two root hubs in a pair share one record/free-list pool. Reserve
+		 * both root-node records before trusting or traversing that pool. */
+		other_hub_index = c ^ 2;
+		other_hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + other_hub_index * 4);
+		if (!other_hub) {
+			busy = 1;
+			continue;
+		}
+		if (other_hub != pool + usbd_hub_context_offsets[other_hub_index] ||
+		    *(volatile u32 *)(other_hub + 64) != base ||
+		    *(volatile u32 *)(other_hub + 68) != head_pointer ||
+		    *(volatile u8 *)(other_hub + 106) != other_hub_index) {
+			xa_log("usb: hub %u paired root context invalid; skipped\n", c);
+			continue;
+		}
+		other_root = *(volatile u32 *)(other_hub + 72);
+		if (!usbd_record_index(other_root, base, &other_root_index) ||
+		    other_root_index == root_index ||
+		    ((*(volatile u8 *)(other_root + 8)) & 3) != other_hub_index) {
+			xa_log("usb: hub %u paired root node invalid; skipped\n", c);
+			continue;
+		}
+		usbd_mask_set(reserved_mask, root_index);
+		usbd_mask_set(reserved_mask, other_root_index);
+
 		/* Do not synthesize an event while the kernel is already enumerating. */
 		if (*(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76)) {
 			xa_log("usb: hub %u enumeration busy; retry later\n", c);
 			busy = 1;
 			continue;
 		}
-		if (!usbd_validate_free_list(base, head_pointer, root_index,
+		if (!usbd_validate_free_list(base, head_pointer, reserved_mask,
 					     free_mask, &free_count) ||
-		    !usbd_validate_root_chain(base, root, root_index, c, free_mask)) {
+		    !usbd_validate_root_chain(base, root, root_index, c,
+					      free_mask, reserved_mask)) {
 			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
 			continue;
 		}
@@ -1314,8 +1349,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_log("xa: a USB transfer timed out; waiting for the adapter to be re-plugged\n");
 }
 
-/* No boot grab on 9199: see the note at K_DRIVER_LIST. An adapter that was plugged in before
- * this plugin linked its class driver has to be re-plugged once. */
+/* Boot-time adapter pickup is handled after firmware loading by the validated
+ * 9199 root-hub event rescan below. The class-driver link itself stays on Usbd's DPC. */
 
 /* the calling thread's KTHREAD: PCR (r13) + 0x100 */
 static u8 *current_kthread(void)
@@ -1404,9 +1439,9 @@ BODY u32 XaThreadC(void *context)
 			wait_ms(1000);
 		}
 		if (!have_firmware) {
-		xa_log("xa: no firmware found after %u s, giving up\n", BOOT_RETRY_MS / 1000);
-		g_xa.state = XA_NO_FIRMWARE;
-		xa_xinput_notify(XA_NOTIFY_NO_FIRMWARE);
+			xa_log("xa: no firmware found after %u s, giving up\n", BOOT_RETRY_MS / 1000);
+			g_xa.state = XA_NO_FIRMWARE;
+			xa_xinput_notify(XA_NOTIFY_NO_FIRMWARE);
 			for (;;)
 				wait_ms(1000);
 		}
@@ -1555,7 +1590,21 @@ static void start(void)
 	    !check_code(0x800CEC6C, 0x807F0048) ||
 	    !check_code(0x800CE8F8, 0x8943006A) ||
 	    !check_code(0x800D3FBC, 0x550907BD) ||
-	    !check_code(0x800D3FC8, 0x550707FF))
+	    !check_code(0x800D3FC8, 0x550707FF) ||
+	    !check_code(0x800CEC2C, 0x8BDF0069) ||
+	    !check_code(0x800CEC5C, 0x4BFFFDC5) ||
+	    !check_code(0x800CEC64, 0x7D7EF378) ||
+	    !check_code(0x800CEC70, 0x4BFFF8D9) ||
+	    !check_code(0x800CEC88, 0x7FDE5878) ||
+	    !check_code(0x800CEC8C, 0x4BFFFD95) ||
+	    !check_code(0x800D171C, 0x812ADAD4) ||
+	    !check_code(0x800D1720, 0x912B0004) ||
+	    !check_code(0x800D1724, 0x916ADAD4) ||
+	    !check_code(0x800CEE04, 0x8927000A) ||
+	    !check_code(0x800CEE10, 0x396BDB40) ||
+	    !check_code(0x800CEE24, 0x7FC9592E) ||
+	    !check_code(0x800CEE48, 0x8943000A) ||
+	    !check_code(0x800CEE5C, 0x7D6A582E))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {
