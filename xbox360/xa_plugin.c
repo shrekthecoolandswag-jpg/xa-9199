@@ -108,6 +108,7 @@ struct ldr_entry {
 #define K_USBD_NODE_SIZE 120
 #define K_USBD_NODE_COUNT 16
 #define K_USBD_ADDRESS_TABLE 0x8014DB40
+#define K_USBD_ADDRESS_COUNT 100
 #define K_USBD_RECORD_COUNT 96
 #define K_USBD_RECORD_SIZE 16
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
@@ -569,7 +570,7 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 /* Validate every non-empty address-table entry before using it. */
 static int usbd_validate_address_table(u32 free_nodes)
 {
-	for (u32 address = 0; address < 128; address++) {
+	for (u32 address = 0; address < K_USBD_ADDRESS_COUNT; address++) {
 		u32 node = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 		u32 offset, index;
 
@@ -614,7 +615,7 @@ static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 			return 0;
 
 		address = *(volatile u8 *)(record + 10);
-		if (address >= 128)
+		if (address >= K_USBD_ADDRESS_COUNT)
 			return 0;
 		/* All four root contexts were checked idle before this scan, so
 		 * an address-zero record with no device-table entry is retryable too. */
@@ -635,11 +636,12 @@ static u32 usbd_read_port_status(u32 address)
 	return value;
 }
 
-static void usbd_clear_port_change(u32 address, u32 status)
+static int usbd_port_change_pending(u32 hub_index, u32 status)
 {
-	/* The retail poller writes PORTSC back and eieio's to clear CSC. */
-	__asm__ volatile("stwbrx %0,0,%1\n\teieio" ::
-			 "r"(status), "r"(address) : "memory");
+	/* The two retail controller families expose CSC in different bits. */
+	if (hub_index < 2)
+		return (status & 0x00000002) != 0;
+	return (status & 0x001f0000) != 0;
 }
 
 static void rescan_boot_ports(void *arg)
@@ -783,10 +785,9 @@ static void rescan_boot_ports(void *arg)
 			u32 address = port_registers + (usbd_hub_port_reg_indices[c] + port) * 4;
 			u32 status = usbd_read_port_status(address);
 
-			/* Mirror the retail poller: W1C the connection-change bit, then
-			 * leave this port for the next stable-status pass. */
-			if (status & 2) {
-				usbd_clear_port_change(address, status);
+			/* Never acknowledge a hardware change from the recovery scan. Let the
+			 * retail poller consume it, then retry after the hub is stable. */
+			if (usbd_port_change_pending(c, status)) {
 				status_change = 1;
 				continue;
 			}
@@ -1792,7 +1793,7 @@ static void start(void)
 	    !check_code(0x800CDF40, 0x889E000A) ||
 	    !check_code(0x800CDF4C, 0x5484103E) ||
 	    !check_code(0x800CDF60, 0x7CE4592E) ||
-	    !check_code(0x800D3F98, 0x7D8802A6) ||
+	    !check_code(0x800D3F98, 0x89630068) ||
 	    !check_code(0x800D3FA0, 0x81430070) ||
 	    !check_code(0x800D3FAC, 0x392B0011) ||
 	    !check_code(0x800D3FB0, 0x5529103A) ||
