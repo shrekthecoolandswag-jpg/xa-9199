@@ -1615,7 +1615,21 @@ static void start(void)
 	 * 0x800CD36C lis r11,0x8015 / 0x800CD374 addi r30,r11,-0x2518 (the list head) in the walk,
 	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
-	if (!check_code(0x800CD360, 0x7D8802A6) ||
+	/* KeInitializeDpc creates target=0 DPCs; KeInsertQueueDpc resolves
+	 * target=0 to the current processor. The root-hub DPCs are therefore
+	 * serialized on the same Usbd processor that queues them. */
+	if (!check_code(0x80070940, 0x39600000) ||
+	    !check_code(0x80070944, 0x9083000C) ||
+	    !check_code(0x8007094C, 0x90A30010) ||
+	    !check_code(0x80070954, 0xB1430000) ||
+	    !check_code(0x80070958, 0x99630003) ||
+	    !check_code(0x80070980, 0x8BBF0003) ||
+	    !check_code(0x80070988, 0x281D0000) ||
+	    !check_code(0x800709A8, 0x7DAB6B78) ||
+	    !check_code(0x800709AC, 0x3BCB0100) ||
+	    !check_code(0x800709B0, 0x896D010C) ||
+	    !check_code(0x800709B4, 0x3BAB0001) ||
+	    !check_code(0x800CD360, 0x7D8802A6) ||
 	    !check_code(0x800CD36C, 0x3D608015) ||
 	    !check_code(0x800CD374, 0x3BCBDAE8) ||
 	    !check_code(0x800CD384, 0x817F0014) ||
