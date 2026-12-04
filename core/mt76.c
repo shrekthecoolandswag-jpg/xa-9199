@@ -582,7 +582,7 @@ static int get_channel_power(struct xa_mt *mt, struct xa_mt_channel *chan)
 
 static int init_channels(struct xa_mt *mt)
 {
-	int err, pow = 0;
+	int err;
 
 	/* promiscuous mode while evaluating */
 	xa_mt_write(mt, MT_RX_FILTR_CFG, 0x014f13);
