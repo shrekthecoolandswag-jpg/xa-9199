@@ -1616,8 +1616,8 @@ static void start(void)
 	 * and the add-device pointer of the FF/5D/81 entry. The list must already be initialised,
 	 * and Usbd's DPC set up (type 0x0013, the known routine). */
 	/* KeInitializeDpc creates target=0 DPCs; KeInsertQueueDpc resolves
-	 * target=0 to the current processor. The root-hub DPCs are therefore
-	 * serialized on the same Usbd processor that queues them. */
+	 * target=0 to the current processor. The root-port interrupt callback
+	 * queues its hub DPC with target=0, so it stays on the interrupt's CPU. */
 	if (!check_code(0x80070940, 0x39600000) ||
 	    !check_code(0x80070944, 0x9083000C) ||
 	    !check_code(0x8007094C, 0x90A30010) ||
@@ -1629,6 +1629,11 @@ static void start(void)
 	    !check_code(0x800709AC, 0x3BCB0100) ||
 	    !check_code(0x800709B0, 0x896D010C) ||
 	    !check_code(0x800709B4, 0x3BAB0001) ||
+	    !check_code(0x800D4008, 0x7C8B2378) ||
+	    !check_code(0x800D4014, 0x7D203C2C) ||
+	    !check_code(0x800D4018, 0x7D00542C) ||
+	    !check_code(0x800D406C, 0x38630014) ||
+	    !check_code(0x800D4070, 0x4BF9C8F0) ||
 	    !check_code(0x800CD360, 0x7D8802A6) ||
 	    !check_code(0x800CD36C, 0x3D608015) ||
 	    !check_code(0x800CD374, 0x3BCBDAE8) ||
