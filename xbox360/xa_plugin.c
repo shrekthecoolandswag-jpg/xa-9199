@@ -405,7 +405,7 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
  * pool+32d0 and free-list head at pool+4bd0. Hubs 1/3 share pool+38d0 and
  * head at pool+4bd4.
  *
- * The separate 16-entry, 120-byte USB device-node pool is at 8017bdb0, with
+ * The separate 16-entry, 120-byte USB device-object pool is at 8017bdb0, with
  * its free-list head at 8014dad4 and link at node+4. The USB address table at
  * 8014db40 maps assigned addresses to those device nodes.
  *
@@ -668,7 +668,7 @@ static void rescan_boot_ports(void *arg)
 
 	if (!node_pool_free_mask(&free_nodes) ||
 	    !usbd_validate_address_table(free_nodes)) {
-		xa_log("usb: 9199 device-node/address table validation failed; rescan skipped\n");
+		xa_log("usb: 9199 device-object/address table validation failed; rescan skipped\n");
 		goto done;
 	}
 

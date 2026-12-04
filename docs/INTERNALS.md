@@ -73,9 +73,9 @@ The 9199 root-hub table is at `0x8014DCD0`; its four contexts are published at o
 `0x24E8`, `0x2594`, `0x2360`, and `0x2424` from the USB allocation pointer at
 `0x8014DB38`. Hubs 0 and 2 share the 96-entry, 16-byte port-record pool at allocation
 offset `0x32D0` and free-list head at `0x4BD0`. Hubs 1 and 3 share the pool at
-`0x38D0` and head at `0x4BD4`. The 16-entry, 120-byte device-node pool is at
+`0x38D0` and head at `0x4BD4`. The 16-entry, 120-byte device-object pool is at
 `0x8017BDB0`, with free-list head at `0x8014DAD4`. The USB address table at
-`0x8014DB40` maps assigned addresses to device-node pointers. Each direct root-port record stores its USB address in byte `+10`.
+`0x8014DB40` maps assigned addresses to device-object pointers. Each direct root-port record stores its USB address in byte `+10`.
 Retail 9199's `UsbdGetDeviceNode` path reads that byte and indexes the address
 table at `0x8014DB40`; a nonzero entry points to an allocated device object in
 the separate 16-entry, 120-byte pool. The plugin validates those table pointers
