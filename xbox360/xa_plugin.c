@@ -662,6 +662,23 @@ static void rescan_boot_ports(void *arg)
 		goto done;
 	}
 
+	/* The address table is global. Wait until all four root contexts are
+	 * idle so a default-address enumeration on another controller cannot
+	 * race the synthetic port events below. */
+	for (u32 c = 0; c < 4; c++) {
+		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
+		if (hub != pool + usbd_hub_context_offsets[c]) {
+			xa_log("usb: root hub %u unavailable; boot rescan deferred\n", c);
+			busy = 1;
+			goto done;
+		}
+		if (*(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76)) {
+			xa_log("usb: root hub %u enumeration busy; boot rescan deferred\n", c);
+			busy = 1;
+			goto done;
+		}
+	}
+
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
 		u32 base, head_pointer, root, root_index, port_count;
