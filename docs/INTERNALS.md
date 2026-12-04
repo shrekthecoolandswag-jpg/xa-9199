@@ -1,7 +1,7 @@
 # Internals
 
-How the driver works, and the Xbox 360 (kernel 17559) behaviour it depends on. Addresses are
-for retail kernel 17559 and its XAM; ordinals are from the kernel's own export table.
+How the driver works, and the Xbox 360 retail kernel 9199 behaviour it depends on. Kernel
+addresses and ordinals below are for retail 9199 and its matching XAM.
 
 ## Layout
 
@@ -58,23 +58,40 @@ GIP messages inside 802.11 QoS-data frames.
   pointer is set, even for zero bytes, and the device never completes such a request.
 - Plain image memory works as a transfer buffer; Usbd translates each page itself.
 
-## Picking up an adapter that's already plugged in
+## Picking up an adapter that's already plugged in (kernel 9199)
 
-A device that no class driver claims is completed with an error by the kernel's add-device
-path, and its hub port is marked in the unrecognized-port table (`0x801A7FA0`,
-`{hub node, port bitmask}` × 20). `UsbdResetDevice` doesn't offer it to drivers again.
+The class-driver entry is linked after the console has already performed its boot USB
+enumeration. If the adapter was present before the plugin loaded, the kernel may have
+finished its no-match path before XA's class driver entered the runtime list. Linking the
+driver alone does not replay that port.
 
-`UsbdTitleDriverResetAllUnrecognizedPorts` (ordinal 890) does: it re-queries unrecognized
-devices and re-enumerates every marked port, at which point the linked class driver is asked
-again. It takes a caller-owned context (≈0xF40 bytes, with a KEVENT at +0x1C that is set when
-the work finishes), queues transfers and timers, and therefore runs on Usbd's DPC.
+Retail 9199 does **not** export the later `UsbdTitleDriverResetAllUnrecognizedPorts`
+helper (its export table ends at ordinal 797; ordinal 890 is not available). Do not use
+the later-kernel unrecognized-port table or ordinal 890 on this kernel.
 
-The plugin calls it once, after the title that was running when it loaded has been replaced
-(the boot launching the dashboard, or the development loader handing over) and the new title
-has been stable for 8 seconds: a title switch resets unrecognized ports itself, and the two must
-not overlap. `UsbdGetDeviceDescriptor` can't identify a parked device (it returns the
-descriptor of whichever device the controller enumerated last), so the rescan runs whenever the
-table is non-empty; other parked devices simply stay unclaimed.
+The 9199 root-hub table is at `0x8014DCD0`; its four contexts are published at offsets
+`0x24E8`, `0x2594`, `0x2360`, and `0x2424` from the USB allocation pointer at
+`0x8014DB38`. Hubs 0 and 2 share the 96-entry, 16-byte port-record pool at allocation
+offset `0x32D0` and free-list head at `0x4BD0`. Hubs 1 and 3 share the pool at
+`0x38D0` and head at `0x4BD4`. The 16-entry, 120-byte device-node pool is at
+`0x8017BDB0`, with free-list head at `0x8014DAD4`. The USB address table at
+`0x8014DB40` maps assigned addresses to device-node pointers.
+
+The root-hub context fields used here are `+48` current record, `+64` port-record
+pool, `+68` pointer to its free-list head, `+72` root node, `+76` pending-record
+list, `+104` port count, `+105` connected-state mask, `+106` hub index,
+`+112` port-status register base, and `+116` controller context. The kernel reads
+little-endian EHCI port status at `hub+112+(17+port)*4`; bit 0 is current connection
+and bit 1 is connection-change.
+
+XA validates the 9199 root-hub context, port-record free list, root-node record chain,
+device-node free list, and address table. It excludes ports with an assigned live node,
+ports in the kernel's reset transition, and any hub whose enumeration queues are active.
+For stable connected, unclaimed ports, XA invokes the native 9199 root-hub event handler
+at `0x800CEC10` with that port's bit set in both the change and connected masks. The
+kernel then updates its own state mask and runs its normal MarkPort/AddPort sequence.
+This avoids manually replaying internal list operations and leaves recognised devices,
+including the mass-storage drive containing `launch.ini`, untouched.
 
 ## Presenting controllers to the system
 

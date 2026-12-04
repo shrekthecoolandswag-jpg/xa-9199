@@ -96,25 +96,21 @@ struct ldr_entry {
 /* the console's wireless (FF/5D/81) driver entry: flags at +8, add-device at +0x0C */
 #define K_WGC_DRIVER 0x801324F8
 #define K_WGC_ADD_DEVICE 0x800E8A10
-/* 9199 does not export the later ResetAllUnrecognizedPorts helper. We use its own
- * per-port state machine after identifying connected ports with no live device node. */
+/* Retail 9199 USB structures and private root-hub event routine. */
 #define K_USBD_ROOT_HUB_TABLE 0x8014DCD0
-/* 9199 allocates a 0x11200-byte USB block; root-hub contexts are published
- * from within this block in DCD0, with their hub index at +106. */
 #define K_USBD_ROOT_HUB_POOL 0x8014DB38
 #define K_USBD_ROOT_HUB_POOL_SIZE 0x11200
-#define K_USBD_ROOT_HUB_OFFSET 0x28C0
-#define K_USBD_ROOT_HUB_STRIDE 644
 #define K_USBD_MARK_PORT 0x800CEA20
 #define K_USBD_ADD_PORT 0x800CE548
+#define K_USBD_PORT_EVENT 0x800CEC10
 #define K_USBD_FREE_NODE_HEAD 0x8014DAD4
 #define K_USBD_NODE_POOL 0x8017BDB0
 #define K_USBD_NODE_SIZE 120
 #define K_USBD_NODE_COUNT 16
 #define K_USBD_ADDRESS_TABLE 0x8014DB40
-#define K_USBD_MAX_PORTS 32
-#define K_USBD_MAX_PORT_RECORDS 32
-#define ORD_UsbdGetDeviceDescriptor 759
+#define K_USBD_RECORD_COUNT 96
+#define K_USBD_RECORD_SIZE 16
+#define K_USBD_PORT_REG_INDEX 17
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 #define ORD_XamIsCurrentTitleDash 462
@@ -136,7 +132,6 @@ long xa_kcall9(const u32 args[9], void *fn);
 #define BODY __attribute__((used, noinline))
 
 struct usbd_api usbd;
-static const u8 *(*pUsbdGetDeviceDescriptor)(void *node);
 static void (*pXexUnloadAndExit)(HANDLE module); /* XexUnloadImageAndExitThread, ord 418 */
 static HANDLE g_self;                            /* our own module handle */
 #define ORD_XexUnloadImageAndExitThread 418
@@ -220,6 +215,8 @@ static struct {
 	u8 *data;
 	u32 len;
 } g_fw[ARRAY_SIZE(adapters)];
+static volatile u32 g_boot_rescan_done = 0;
+static volatile u32 g_boot_rescan_busy = 0;
 
 /*
  * IN buffers: each must fit one EHCI transfer descriptor (XA_USB_IN_MAX from a page
@@ -400,37 +397,39 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
 }
 
 
-/* 9199 boot-device recovery. These layouts and bitfields are taken from the
- * retail 9199 instructions, not a later kernel or a Linux driver:
- * - the allocation pointer is at 8014DB38; four root-hub contexts are at
- *   pool+0x28C0+i*644 (the 9199 initializer's exact loop);
- * - hub+106 selects its DCD0 table entry; hub+64 points to 32 16-byte port
- *   slots (the kernel's port-walk limit is 32);
- * - hub+68/+72 are the free-record head/tail, hub+76 the pending list, and
- *   hub+48 the current record; records link at +0 and store slot index at +13;
- * - node+8 low 2 bits select the root hub; bits 2..4 are port state; bit 7 is
- *   the reset/disconnected marker. node+13 is the port index.
- * - node+11 low 3 bits are the node type; type 5 is the root-hub node.
+/* 9199 boot-device recovery.
  *
- * A failed class-driver selection clears the address mapping and returns its
- * node to the free pool. Its physical port slot remains connected but has no
- * active/current port record. Calling 800CE548 with that slot allocates a native
- * port record and queues the kernel's normal per-port state machine. Run on
- * Usbd's DPC, leaving live nodes and active records untouched. */
-static int kernel_pointer(u32 p)
-{
-	return p >= 0x80000000 && p < 0x8C000000;
-}
+ * The four published root-hub contexts are at allocation offsets 24e8, 2594,
+ * 2360, and 2424. Hubs 0/2 share a 96-entry, 16-byte port-record pool at
+ * pool+32d0 and free-list head at pool+4bd0. Hubs 1/3 share pool+38d0 and
+ * head at pool+4bd4.
+ *
+ * The separate 16-entry, 120-byte USB device-node pool is at 8017bdb0, with
+ * its free-list head at 8014dad4 and link at node+4. The USB address table at
+ * 8014db40 maps assigned addresses to those device nodes.
+ *
+ * 9199's normal port-status poller builds (change_mask, connected_mask) and
+ * calls the root-hub event handler at 800cec10. That handler updates hub+105
+ * and calls MarkPort/AddPort with the root node and port index. Replaying that
+ * native path is safer than manually editing the port-record lists.
+ */
 
-static int usbd_data_pointer(u32 p)
-{
-	/* 9199 allocates the root-hub context pool from the E0000000
-	 * 4KB physical-memory mirror (e.g. E1EE5000), not the image
-	 * address range used by kernel_pointer(). */
-	return kernel_pointer(p) ||
-	       (p >= 0xA1F70000 && p < 0xA2000000) ||
-	       (p >= 0xE0000000);
-}
+static const u32 usbd_hub_context_offsets[4] = {
+	0x24e8, 0x2594, 0x2360, 0x2424
+};
+static const u32 usbd_hub_record_offsets[4] = {
+	0x32d0, 0x38d0, 0x32d0, 0x38d0
+};
+static const u32 usbd_hub_free_head_offsets[4] = {
+	0x4bd0, 0x4bd4, 0x4bd0, 0x4bd4
+};
+static const u32 usbd_hub_controller_offsets[4] = {
+	0x2200, 0x2240, 0x2000, 0x2100
+};
+static const u32 usbd_hub_mmio_bases[4] = {
+	0x7fea3000, 0x7fea5000, 0x7fea2000, 0x7fea4000
+};
+static const u8 usbd_hub_port_counts[4] = { 4, 5, 4, 5 };
 
 static int node_pool_free_mask(u32 *out)
 {
@@ -459,173 +458,291 @@ static int node_pool_free_mask(u32 *out)
 	return 1;
 }
 
+static int usbd_record_index(u32 p, u32 base, u32 *index)
+{
+	u32 offset;
+
+	if (p < base)
+		return 0;
+	offset = p - base;
+	if (offset >= K_USBD_RECORD_COUNT * K_USBD_RECORD_SIZE ||
+	    (offset & (K_USBD_RECORD_SIZE - 1)))
+		return 0;
+	*index = offset / K_USBD_RECORD_SIZE;
+	return 1;
+}
+
+static int usbd_mask_test(const u32 mask[3], u32 index)
+{
+	return (mask[index >> 5] & (1u << (index & 31))) != 0;
+}
+
+static void usbd_mask_set(u32 mask[3], u32 index)
+{
+	mask[index >> 5] |= 1u << (index & 31);
+}
+
+static int usbd_validate_subchain(u32 base, u32 head, const u32 free_mask[3])
+{
+	u32 seen[3] = { 0, 0, 0 };
+	u32 count = 0;
+
+	while (head != 0xff) {
+		u32 record;
+
+		if (head >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
+		    usbd_mask_test(seen, head) || usbd_mask_test(free_mask, head))
+			return 0;
+		usbd_mask_set(seen, head);
+		record = base + head * K_USBD_RECORD_SIZE;
+		head = *(volatile u8 *)(record + 15);
+	}
+	return 1;
+}
+
+static int usbd_validate_free_list(u32 base, u32 head_pointer, u32 root_index,
+				   u32 free_mask[3], u32 *free_count)
+{
+	u32 p = *(volatile u32 *)head_pointer;
+	u32 count = 0;
+
+	free_mask[0] = free_mask[1] = free_mask[2] = 0;
+	while (p) {
+		u32 index;
+
+		if (count++ >= K_USBD_RECORD_COUNT ||
+		    !usbd_record_index(p, base, &index) || index == root_index ||
+		    usbd_mask_test(free_mask, index))
+			return 0;
+		usbd_mask_set(free_mask, index);
+		p = *(volatile u32 *)p;
+	}
+	*free_count = count;
+	return 1;
+}
+
+static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
+				    u32 hub_index, const u32 free_mask[3])
+{
+	u32 seen[3] = { 0, 0, 0 };
+	u32 index = *(volatile u8 *)(root + 14);
+	u32 count = 0;
+
+	while (index != 0xff) {
+		u32 record;
+		u8 flags, type;
+
+		if (index >= K_USBD_RECORD_COUNT || count++ >= K_USBD_RECORD_COUNT ||
+		    usbd_mask_test(seen, index) || usbd_mask_test(free_mask, index))
+			return 0;
+		usbd_mask_set(seen, index);
+		record = base + index * K_USBD_RECORD_SIZE;
+		flags = *(volatile u8 *)(record + 8);
+		if ((flags & 3) != hub_index ||
+		    *(volatile u8 *)(record + 13) != root_index)
+			return 0;
+		type = *(volatile u8 *)(record + 11) & 7;
+		if (type == 3 &&
+		    !usbd_validate_subchain(base, *(volatile u8 *)(record + 14), free_mask))
+			return 0;
+		index = *(volatile u8 *)(record + 15);
+	}
+	return 1;
+}
+
+/* Validate every non-empty address-table entry before using it. */
+static int usbd_validate_address_table(u32 free_nodes)
+{
+	for (u32 address = 0; address < 128; address++) {
+		u32 node = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+		u32 offset, index;
+
+		if (!node)
+			continue;
+		if (node < K_USBD_NODE_POOL ||
+		    node >= K_USBD_NODE_POOL + K_USBD_NODE_COUNT * K_USBD_NODE_SIZE)
+			return 0;
+		offset = node - K_USBD_NODE_POOL;
+		if (offset % K_USBD_NODE_SIZE)
+			return 0;
+		index = offset / K_USBD_NODE_SIZE;
+		if ((free_nodes & (1u << index)) ||
+		    *(volatile u8 *)(node + 10) != address)
+			return 0;
+	}
+	return 1;
+}
+
+static int usbd_device_port_masks(u32 hub_index, u32 port_count, u32 free_nodes,
+				  u32 *mapped_out, u32 *blocked_out)
+{
+	u32 mapped_mask = 0, blocked_mask = 0;
+
+	for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
+		u32 node, address, mapped;
+		u8 flags, state, type;
+		u32 node_hub, node_port;
+
+		if (free_nodes & (1u << n))
+			continue;
+		node = K_USBD_NODE_POOL + n * K_USBD_NODE_SIZE;
+		flags = *(volatile u8 *)(node + 11);
+		type = flags & 7;
+		if (type == 5)
+			continue; /* root-hub device node */
+		state = *(volatile u8 *)(node + 8);
+		node_hub = state & 3;
+		node_port = *(volatile u8 *)(node + 13);
+		if (node_hub != hub_index || node_port >= port_count)
+			continue;
+		address = *(volatile u8 *)(node + 10);
+		if (address >= 128)
+			return 0;
+		mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+		if (mapped == node) {
+			mapped_mask |= 1u << node_port;
+		} else if (!mapped) {
+			/* Address zero and the kernel's bit-7 reset state are transient. */
+			if ((state & 0x80) || address == 0)
+				blocked_mask |= 1u << node_port;
+		} else {
+			return 0;
+		}
+	}
+	*mapped_out = mapped_mask;
+	*blocked_out = blocked_mask;
+	return 1;
+}
+
+static u32 usbd_read_port_status(u32 address)
+{
+	u32 value;
+
+	/* Match the kernel's lwbrx of the little-endian EHCI PORTSC register. */
+	__asm__ volatile("lwbrx %0,0,%1" : "=r"(value) : "r"(address) : "memory");
+	return value;
+}
+
 static void rescan_boot_ports(void *arg)
 {
-	u32 queued = 0, reset_nodes = 0, hubs = 0, free_nodes;
+	u32 queued = 0, hubs = 0, busy = 0;
 	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
+	u32 free_nodes;
 
 	(void)arg;
-	if (pool < 0xE0000000 ||
-	    pool > 0xFFFFFFFF - K_USBD_ROOT_HUB_POOL_SIZE ||
-	    !usbd_data_pointer(pool + K_USBD_ROOT_HUB_POOL_SIZE - 1)) {
-		xa_log("usb: root-hub pool invalid %08x; boot rescan skipped\n", pool);
-		return;
+	if (pool < 0xe0000000 ||
+	    pool > 0xffffffff - K_USBD_ROOT_HUB_POOL_SIZE ||
+	    (pool & 15)) {
+		xa_log("usb: 9199 root-hub pool invalid %08x; rescan skipped\n", pool);
+		goto done;
 	}
-	if (!node_pool_free_mask(&free_nodes)) {
-		xa_log("usb: node free list invalid; boot rescan skipped\n");
-		return;
+	if (!node_pool_free_mask(&free_nodes) ||
+	    !usbd_validate_address_table(free_nodes)) {
+		xa_log("usb: 9199 device-node/address table validation failed; rescan skipped\n");
+		goto done;
 	}
 
 	for (u32 c = 0; c < 4; c++) {
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
-		u32 base, count = K_USBD_MAX_PORTS, active = 0, live = 0, rec, seen = 0;
-		int safe = 1;
+		u32 base, head_pointer, root, root_index, port_count;
+		u32 port_registers, controller, free_count, free_mask[3];
+		u32 mapped_mask, blocked_mask, connected_mask = 0, candidate_mask;
+		u32 status_change = 0;
 
-		/* Match the exact object addresses produced by the 9199 initializer. */
-		if (hub < pool || hub > pool + K_USBD_ROOT_HUB_POOL_SIZE - 107 ||
-		    !usbd_data_pointer(hub) || *(volatile u8 *)(hub + 106) != c) {
-			xa_log("usb: root hub %u pointer %08x outside/invalid in pool %08x\n", c, hub, pool);
+		if (!hub) {
+			busy = 1;
 			continue;
 		}
-		base = *(volatile u32 *)(hub + 64); /* 9199 stores a pointer to the 32 port slots here. */
-		if (base > 0xFFFFFFFF - (count * 16 - 1) ||
-		    !usbd_data_pointer(base) ||
-		    !usbd_data_pointer(base + count * 16 - 1)) {
-			xa_log("usb: root hub %u port slots invalid base=%08x count=%u\n", c, base, count);
+		if (hub != pool + usbd_hub_context_offsets[c]) {
+			xa_log("usb: hub %u context %08x expected %08x; skipped\n",
+			       c, hub, pool + usbd_hub_context_offsets[c]);
 			continue;
+		}
+		base = *(volatile u32 *)(hub + 64);
+		head_pointer = *(volatile u32 *)(hub + 68);
+		root = *(volatile u32 *)(hub + 72);
+		port_count = *(volatile u8 *)(hub + 104);
+		port_registers = *(volatile u32 *)(hub + 112);
+		controller = *(volatile u32 *)(hub + 116);
+		if (base != pool + usbd_hub_record_offsets[c] ||
+		    head_pointer != pool + usbd_hub_free_head_offsets[c] ||
+		    controller != pool + usbd_hub_controller_offsets[c] ||
+		    *(volatile u8 *)(hub + 106) != c ||
+		    port_count != usbd_hub_port_counts[c] ||
+		    port_registers < usbd_hub_mmio_bases[c] ||
+		    port_registers >= usbd_hub_mmio_bases[c] + 0x100 ||
+		    (port_registers & 3) ||
+		    !usbd_record_index(root, base, &root_index) ||
+		    ((*(volatile u8 *)(root + 8)) & 3) != c) {
+			xa_log("usb: hub %u 9199 layout mismatch; skipped\n", c);
+			continue;
+		}
+
+		/* Do not synthesize an event while the kernel is already enumerating. */
+		if (*(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76)) {
+			xa_log("usb: hub %u enumeration busy; retry later\n", c);
+			busy = 1;
+			continue;
+		}
+		if (!usbd_validate_free_list(base, head_pointer, root_index,
+					     free_mask, &free_count) ||
+		    !usbd_validate_root_chain(base, root, root_index, c, free_mask)) {
+			xa_log("usb: hub %u record/free-list validation failed; skipped\n", c);
+			continue;
+		}
+		if (!usbd_device_port_masks(c, port_count, free_nodes,
+					    &mapped_mask, &blocked_mask)) {
+			xa_log("usb: hub %u device-node map inconsistent; skipped\n", c);
+			continue;
+		}
+
+		for (u32 port = 0; port < port_count; port++) {
+			u32 status = usbd_read_port_status(
+				port_registers + (K_USBD_PORT_REG_INDEX + port) * 4);
+			/* CSC set means the kernel has not finished handling this edge. */
+			if (status & 2) {
+				status_change = 1;
+				continue;
+			}
+			if (status & 1)
+				connected_mask |= 1u << port;
+		}
+		if (status_change)
+			busy = 1;
+		candidate_mask = connected_mask & ~mapped_mask & ~blocked_mask;
+		{
+			u32 needed = 0;
+			for (u32 port = 0; port < port_count; port++)
+				if (candidate_mask & (1u << port))
+					needed++;
+			if (needed > free_count) {
+				xa_log("usb: hub %u needs %u records but only %u are free; skipped\n",
+				       c, needed, free_count);
+				continue;
+			}
+		}
+
+		xa_log("usb: hub %u connected=%02x mapped=%02x blocked=%02x candidates=%02x state=%02x\n",
+		       c, connected_mask, mapped_mask, blocked_mask, candidate_mask,
+		       *(volatile u8 *)(hub + 105));
+		if (candidate_mask) {
+			u32 args[9] = { hub, candidate_mask, candidate_mask, 0, 0, 0, 0, 0, 0 };
+
+			/* Native 9199 root-hub event path: change mask + connected mask. */
+			xa_kcall9(args, (void *)K_USBD_PORT_EVENT);
+			queued++;
+			xa_log("usb: queued native root-hub event hub %u mask %02x\n",
+			       c, candidate_mask);
 		}
 		hubs++;
-
-		/* Pending records are a null-terminated list at hub+76. */
-		rec = *(volatile u32 *)(hub + 76);
-		while (rec && seen++ < K_USBD_MAX_PORT_RECORDS) {
-			u32 index;
-
-			if (!usbd_data_pointer(rec)) {
-				safe = 0;
-				break;
-			}
-			index = *(volatile u8 *)(rec + 13);
-			if (index < count)
-				active |= 1u << index;
-			rec = *(volatile u32 *)rec;
-		}
-		if (!safe || rec) {
-			xa_log("usb: hub %u pending-port list invalid; skipping\n", c);
-			continue;
-		}
-
-		/* hub+48 holds the current port-record pointer, not a wrapper/context. */
-		rec = *(volatile u32 *)(hub + 48);
-		if (usbd_data_pointer(rec)) {
-			u32 index = *(volatile u8 *)(rec + 13);
-
-			if (index < count)
-				active |= 1u << index;
-		}
-
-		/* Protect all allocated device nodes; type 5 is the root-hub node. */
-		for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-			u32 node, node_hub, node_port;
-			u32 address, mapped;
-			u8 node_flags, node_state;
-			const u8 *desc;
-
-			if (free_nodes & (1u << n))
-				continue;
-			node = K_USBD_NODE_POOL + n * K_USBD_NODE_SIZE;
-			node_flags = *(volatile u8 *)(node + 11);
-			if ((node_flags & 7) == 5)
-				continue; /* root-hub node */
-			node_state = *(volatile u8 *)(node + 8);
-			node_hub = node_state & 3;
-			node_port = *(volatile u8 *)(node + 13);
-			if (node_hub != c || node_port >= count)
-				continue;
-			live |= 1u << node_port;
-
-			/* If boot rejection left the adapter node allocated but removed
-			 * its address mapping, let the exported reset API recover it. */
-			if ((node_state & 0x80) || (active & (1u << node_port)))
-				continue;
-			desc = (const u8 *)pUsbdGetDeviceDescriptor((void *)node);
-			if (!usbd_data_pointer((u32)desc) || desc[0] < 18 || desc[1] != 1)
-				continue;
-			if ((u16)(desc[8] | (desc[9] << 8)) != ADAPTER_VID)
-				continue;
-			{
-				u16 pid = (u16)(desc[10] | (desc[11] << 8));
-				int match = 0;
-
-				for (u32 a = 0; a < ARRAY_SIZE(adapters); a++)
-					if (adapters[a].pid == pid)
-						match = 1;
-				if (!match)
-					continue;
-			}
-			address = *(volatile u8 *)(node + 10);
-			if (address >= 128)
-				continue;
-			mapped = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-			if (!mapped) {
-				usbd.reset_device((void *)node, 1);
-				reset_nodes++;
-				xa_log("usb: boot rescan reset retained adapter node %08x\n", node);
-			}
-		}
-
-		u32 state4 = 0, unmarked = 0, idle = 0, bad_chain = 0;
-		u32 queued_hub = 0;
-
-		for (u32 i = 0; i < count; i++) {
-			u32 slot = base + i * 16;
-			u8 flags = *(volatile u8 *)(slot + 8);
-			u32 state = (flags >> 2) & 7;
-			u32 slot_hub = flags & 3;
-			u32 chain = *(volatile u8 *)(slot + 14);
-			u32 args[9] = { slot, state, 0, 0, 0, 0, 0, 0, 0 };
-
-			if (slot_hub != c || state != 4)
-				continue;
-			state4++;
-			if (flags & 0x80)
-				continue;
-			unmarked++;
-			if ((active & (1u << i)) || (live & (1u << i)))
-				continue;
-
-			/* +14 is the head index of this port's record chain, not
-			 * the port's own index. Validate the complete +15 chain before
-			 * passing it to the kernel's MarkPort routine. */
-			{
-				u32 seen_chain = 0;
-				while (chain != 0xFF && seen_chain < count) {
-					u32 record;
-					if (chain >= count)
-						break;
-					record = base + chain * 16;
-					chain = *(volatile u8 *)(record + 15);
-					seen_chain++;
-				}
-				if (chain != 0xFF) {
-					bad_chain++;
-					continue;
-				}
-			}
-			idle++;
-			/* Match the native 9199 reset sequence: MarkPort consumes
-			 * this port's record chain, then AddPort queues it again. */
-			xa_kcall9(args, (void *)K_USBD_MARK_PORT);
-			xa_kcall9(args, (void *)K_USBD_ADD_PORT);
-			queued++;
-			queued_hub++;
-			xa_log("usb: boot rescan queued hub %u port %u\n", c, i);
-		}
-		xa_log("usb: hub %u state4=%u unmarked=%u idle=%u bad-chain=%u queued=%u\n",
-		       c, state4, unmarked, idle, bad_chain, queued_hub);
 	}
-	xa_log("usb: boot rescan queued %u untracked port(s), reset %u retained adapter node(s), %u hub(s)\n",
-	       queued, reset_nodes, hubs);
+	xa_log("usb: boot rescan queued %u native event(s) across %u hub(s)\n",
+	       queued, hubs);
+
+done:
+	g_boot_rescan_busy = busy;
+	BARRIER();
+	g_boot_rescan_done = 1;
 }
 
 /* ---- controllers --------------------------------------------------------------------------- */
@@ -1278,21 +1395,42 @@ BODY u32 XaThreadC(void *context)
 		xa_log("xa: xinput setup result %d\n", err);
 		flush_log(true);
 	}
-	for (unsigned int ms = 0; !load_all_firmware() && ms < BOOT_RETRY_MS; ms += 1000)
-		wait_ms(1000);
-	if (!load_all_firmware()) {
+	{
+		int have_firmware = 0;
+		for (unsigned int ms = 0; ms <= BOOT_RETRY_MS; ms += 1000) {
+			have_firmware = load_all_firmware();
+			if (have_firmware || ms == BOOT_RETRY_MS)
+				break;
+			wait_ms(1000);
+		}
+		if (!have_firmware) {
 		xa_log("xa: no firmware found after %u s, giving up\n", BOOT_RETRY_MS / 1000);
 		g_xa.state = XA_NO_FIRMWARE;
 		xa_xinput_notify(XA_NOTIFY_NO_FIRMWARE);
-		for (;;)
-			wait_ms(1000);
+			for (;;)
+				wait_ms(1000);
+		}
 	}
 
-	/* The class driver is already linked. Re-run the 9199 port state machine for
-	 * connected slots that have no active record, leaving recognised devices alone. */
+	/* The class driver is linked. Run the native 9199 root-hub event path on Usbd's DPC. */
 	xa_log("xa: rescanning connected USB ports left unclaimed at boot\n");
-	xa_usbd_run(rescan_boot_ports, NULL);
-	wait_ms(100);
+	for (unsigned int attempt = 0; attempt < 4; attempt++) {
+		g_boot_rescan_done = 0;
+		g_boot_rescan_busy = 0;
+		BARRIER();
+		xa_usbd_run(rescan_boot_ports, NULL);
+		for (unsigned int ms = 0; ms < 500 && !g_boot_rescan_done; ms += 10)
+			wait_ms(10);
+		BARRIER();
+		if (!g_boot_rescan_done) {
+			xa_log("usb: boot rescan DPC did not complete\n");
+			break;
+		}
+		if (!g_boot_rescan_busy)
+			break;
+		if (attempt != 3)
+			wait_ms(250);
+	}
 	xa_log("xa: waiting for an adapter\n");
 
 	for (;;) {
@@ -1390,8 +1528,7 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdQueueAsyncTransfer, &usbd.queue_async_transfer) ||
 	    !resolve(krnl, ORD_UsbdQueueCloseDefaultEndpoint, &usbd.queue_close_default_endpoint) ||
 	    !resolve(krnl, ORD_UsbdQueueCloseEndpoint, &usbd.queue_close_endpoint) ||
-	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete) ||
-	    !resolve(krnl, ORD_UsbdGetDeviceDescriptor, &pUsbdGetDeviceDescriptor))
+	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete))
 		goto failed;
 	/* The class-driver list walk, the wireless driver entry and Usbd's DPC as 9199 has them:
 	 * 0x800CD36C lis r11,0x8015 / 0x800CD374 addi r30,r11,-0x2518 (the list head) in the walk,
@@ -1409,7 +1546,16 @@ static void start(void)
 	    !check_code(0x800CF3E4, 0x5569173A) ||
 	    !check_code(0x800D1FD0, 0x392BBDB0) ||
 	    !check_code(0x800D1FEC, 0x396BFF88) ||
-	    !check_code(0x800CEABC, 0x996A0008))
+	    !check_code(0x800CEABC, 0x996A0008) ||
+	    !check_code(0x800CF678, 0x7D8802A6) ||
+	    !check_code(0x800D6490, 0x7D8802A6) ||
+	    !check_code(0x800D3918, 0x7D8802A6) ||
+	    !check_code(0x800CEC10, 0x7D8802A6) ||
+	    !check_code(0x800CEC58, 0x807F0048) ||
+	    !check_code(0x800CEC6C, 0x807F0048) ||
+	    !check_code(0x800CE8F8, 0x8943006A) ||
+	    !check_code(0x800D3FBC, 0x550907BD) ||
+	    !check_code(0x800D3FC8, 0x550707FF))
 		goto failed;
 	if (!((struct usbd_class_driver *)K_DRIVER_LIST)->flink ||
 	    !((struct usbd_class_driver *)K_DRIVER_LIST)->blink) {

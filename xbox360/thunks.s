@@ -49,9 +49,9 @@
 # xa_kcall9(args, fn): calls kernel function fn with the nine u32 arguments at args.
 # The 360 ABI reads a ninth argument from its 8-byte parameter slot, low word at
 # 0x54(r1); clang puts stack arguments elsewhere (96(r1)), so the kernel would read
-# whatever lies at 0x54. args[0..7] go in r3-r10, args[8] into that slot. NtCreateFile
-# also has arguments 10 and 11 (EA buffer/length); explicitly zero their full stack slots
-# so the kernel never consumes stale caller-stack values. The frame keeps LR above them.
+# whatever lies at 0x54. args[0..7] go in r3-r10, args[8] into that slot. Taking only
+# register arguments keeps clang's own stack-argument layout out of it. The frame covers
+# the parameter slots the callee may spill to; LR is kept above them.
     .text
     .globl xa_kcall9
     .p2align 2
@@ -62,10 +62,6 @@ xa_kcall9:
     mtctr 4
     li 0, 0
     stw 0, 0x50(1)
-    stw 0, 0x58(1)
-    stw 0, 0x5c(1)
-    stw 0, 0x60(1)
-    stw 0, 0x64(1)
     lwz 0, 32(3)
     stw 0, 0x54(1)
     lwz 4, 4(3)
