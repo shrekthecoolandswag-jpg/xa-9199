@@ -573,9 +573,10 @@ static int usbd_validate_address_table(u32 free_nodes)
  * CED00, whose failure cleanup clears that entry at CEE24. */
 static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 				       const u32 root_chain_mask[3],
+				       u32 remembered_mask, u32 *recorded_out,
 				       u32 *mapped_out)
 {
-	u32 mapped_mask = 0;
+	u32 recorded_mask = 0, mapped_mask = 0;
 
 	for (u32 index = 0; index < K_USBD_RECORD_COUNT; index++) {
 		u32 record, port, address, device;
@@ -588,18 +589,24 @@ static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 		if ((flags & 3) != hub_index)
 			return 0;
 		port = (flags >> 2) & 7;
-		if (port >= port_count)
+		if (port >= port_count || (recorded_mask & (1u << port)))
+			return 0;
+		recorded_mask |= 1u << port;
+
+		/* The native event handler calls MarkPort only when this remembered
+		 * connection bit is set. Otherwise it only calls AddPort, which would
+		 * duplicate an already-linked record. Refuse inconsistent snapshots. */
+		if (!(remembered_mask & (1u << port)))
 			return 0;
 
 		address = *(volatile u8 *)(record + 10);
 		if (address >= K_USBD_ADDRESS_COUNT)
 			return 0;
-		/* All four root contexts were checked idle before this scan, so
-		 * an address-zero record with no device-table entry is retryable too. */
 		device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 		if (device)
 			mapped_mask |= 1u << port;
 	}
+	*recorded_out = recorded_mask;
 	*mapped_out = mapped_mask;
 	return 1;
 }
@@ -661,7 +668,7 @@ static void rescan_boot_ports(void *arg)
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
 		u32 base, head_pointer, root, root_index, port_count;
 		u32 port_registers, controller, free_count, free_mask[3];
-		u32 mapped_mask, connected_mask = 0, candidate_mask;
+		u32 recorded_mask, mapped_mask, connected_mask = 0, candidate_mask;
 		u32 status_change = 0;
 		u32 other_hub_index, other_hub, other_root, other_root_index;
 		u32 reserved_mask[3] = { 0, 0, 0 };
@@ -768,6 +775,7 @@ static void rescan_boot_ports(void *arg)
 		}
 
 		if (!usbd_root_record_port_masks(base, c, port_count, root_chain_mask,
+						 *(volatile u8 *)(hub + 105), &recorded_mask,
 						 &mapped_mask)) {
 			xa_log("usb: hub %u root-port address map inconsistent; skipped\n", c);
 			continue;
