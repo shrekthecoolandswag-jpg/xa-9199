@@ -80,7 +80,9 @@ Retail 9199's `UsbdGetDeviceNode` path reads that byte and indexes the address
 table at `0x8014DB40`; a nonzero entry points to an allocated device object in
 the separate 16-entry, 120-byte pool. The plugin validates those table pointers
 against that pool's free list, then uses the root records' addresses to avoid
-re-enumerating already-claimed ports.
+re-enumerating already-claimed ports. It checks all four root-hub current/pending
+queues before retrying, so a connected port still at USB address zero is retried
+only when no controller is enumerating.
 
 The root-hub context fields used here are `+48` current record, `+64` port-record
 pool, `+68` pointer to its free-list head, `+72` root node, `+76` pending-record
@@ -90,9 +92,10 @@ little-endian EHCI port status at `hub+112+(17+port)*4`; bit 0 is current connec
 and bit 1 is connection-change.
 
 XA validates the 9199 root-hub context, port-record free list, root-node record chain,
-device-node free list, and address table. It excludes ports with an assigned live node,
-ports in the kernel's reset transition, and any hub whose enumeration queues are active.
-For stable connected, unclaimed ports, XA invokes the native 9199 root-hub event handler
+device-object free list, and address table. A nonzero address-table entry marks a root
+port as already claimed. XA defers while any of the four root contexts has active
+current/pending enumeration work. For stable connected, unclaimed ports, XA invokes
+the native 9199 root-hub event handler
 at `0x800CEC10` with that port's bit set in both the change and connected masks. The
 kernel then updates its own state mask and runs its normal MarkPort/AddPort sequence.
 This avoids manually replaying internal list operations and leaves recognised devices,

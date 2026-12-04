@@ -610,14 +610,8 @@ static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 		address = *(volatile u8 *)(record + 10);
 		if (address >= 128)
 			return 0;
-		if (address == 0) {
-			/* Address zero is bus-global and may belong to another hub.
-			 * An unmarked record is still in default-address enumeration;
-			 * a marked record is stale and must not block recovery. */
-			if (!(flags & 0x80))
-				blocked_mask |= 1u << port;
-			continue;
-		}
+		/* All four root contexts were checked idle before this scan, so
+		 * an address-zero record with no device-table entry is retryable too. */
 		device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 		if (device)
 			mapped_mask |= 1u << port;
@@ -770,7 +764,7 @@ static void rescan_boot_ports(void *arg)
 		}
 		if (!usbd_root_record_port_masks(base, c, port_count, root_chain_mask,
 						 &mapped_mask, &blocked_mask)) {
-			xa_log("usb: hub %u device-node map inconsistent; skipped\n", c);
+			xa_log("usb: hub %u root-port address map inconsistent; skipped\n", c);
 			continue;
 		}
 
