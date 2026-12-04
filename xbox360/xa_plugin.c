@@ -550,6 +550,8 @@ static int usbd_validate_root_chain(u32 base, u32 root, u32 root_index,
 
 static int usbd_validate_address_table(u32 free_nodes)
 {
+	u32 seen_nodes = 0;
+
 	for (u32 address = 0; address < K_USBD_ADDRESS_COUNT; address++) {
 		u32 node = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
 		u32 offset, index;
@@ -563,8 +565,11 @@ static int usbd_validate_address_table(u32 free_nodes)
 		if (offset % K_USBD_NODE_SIZE)
 			return 0;
 		index = offset / K_USBD_NODE_SIZE;
-		if (free_nodes & (1u << index))
+		if ((free_nodes & (1u << index)) ||
+		    (seen_nodes & (1u << index)) ||
+		    *(volatile u8 *)(node + 10) != address)
 			return 0;
+		seen_nodes |= 1u << index;
 	}
 	return 1;
 }
