@@ -589,9 +589,9 @@ static int usbd_validate_address_table(u32 free_nodes)
  * table entry means a device object is allocated for that address. */
 static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 				       const u32 root_chain_mask[3],
-				       u32 *mapped_out, u32 *blocked_out)
+				       u32 *mapped_out)
 {
-	u32 mapped_mask = 0, blocked_mask = 0;
+	u32 mapped_mask = 0;
 
 	for (u32 index = 0; index < K_USBD_RECORD_COUNT; index++) {
 		u32 record, port, address, device;
@@ -617,7 +617,6 @@ static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 			mapped_mask |= 1u << port;
 	}
 	*mapped_out = mapped_mask;
-	*blocked_out = blocked_mask;
 	return 1;
 }
 
@@ -677,7 +676,7 @@ static void rescan_boot_ports(void *arg)
 		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
 		u32 base, head_pointer, root, root_index, port_count;
 		u32 port_registers, controller, free_count, free_mask[3];
-		u32 mapped_mask, blocked_mask, connected_mask = 0, candidate_mask;
+		u32 mapped_mask, connected_mask = 0, candidate_mask;
 		u32 status_change = 0;
 		u32 other_hub_index, other_hub, other_root, other_root_index;
 		u32 reserved_mask[3] = { 0, 0, 0 };
@@ -763,7 +762,7 @@ static void rescan_boot_ports(void *arg)
 			continue;
 		}
 		if (!usbd_root_record_port_masks(base, c, port_count, root_chain_mask,
-						 &mapped_mask, &blocked_mask)) {
+						 &mapped_mask)) {
 			xa_log("usb: hub %u root-port address map inconsistent; skipped\n", c);
 			continue;
 		}
@@ -784,7 +783,7 @@ static void rescan_boot_ports(void *arg)
 		}
 		if (status_change)
 			busy = 1;
-		candidate_mask = connected_mask & ~mapped_mask & ~blocked_mask &
+		candidate_mask = connected_mask & ~mapped_mask &
 			   ~g_boot_rescan_attempted[c];
 		{
 			u32 needed = 0;
@@ -799,7 +798,7 @@ static void rescan_boot_ports(void *arg)
 		}
 
 		xa_log("usb: hub %u connected=%02x mapped=%02x blocked=%02x candidates=%02x state=%02x\n",
-		       c, connected_mask, mapped_mask, blocked_mask, candidate_mask,
+		       c, connected_mask, mapped_mask, candidate_mask,
 		       *(volatile u8 *)(hub + 105));
 		if (candidate_mask) {
 			u32 args[9] = { hub, candidate_mask, candidate_mask, 0, 0, 0, 0, 0, 0 };
