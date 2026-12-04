@@ -797,7 +797,7 @@ static void rescan_boot_ports(void *arg)
 			}
 		}
 
-		xa_log("usb: hub %u connected=%02x mapped=%02x blocked=%02x candidates=%02x state=%02x\n",
+		xa_log("usb: hub %u connected=%02x mapped=%02x candidates=%02x state=%02x\n",
 		       c, connected_mask, mapped_mask, candidate_mask,
 		       *(volatile u8 *)(hub + 105));
 		if (candidate_mask) {
