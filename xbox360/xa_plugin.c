@@ -415,8 +415,9 @@ BODY void XaLinkDpcC(struct kdpc360 *dpc, void *context, void *arg1, void *arg2)
  * native path is safer than manually editing the port-record lists.
  */
 
-/* DCC0 holds root-node objects at pool+0x28C0+i*644. DCD0, which
- * this code reads, holds the controller contexts registered by D6490. */
+/* DCC0 holds root-hub device-node objects at pool+0x28C0+i*644.
+ * DCD0, which this code reads, holds the root-hub contexts registered
+ * by D6490. Each context points to its controller object through +116. */
 static const u32 usbd_hub_context_offsets[4] = {
 	0x24e8, 0x2594, 0x2360, 0x2424
 };
