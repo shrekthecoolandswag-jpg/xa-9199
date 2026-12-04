@@ -217,6 +217,7 @@ static struct {
 } g_fw[ARRAY_SIZE(adapters)];
 static volatile u32 g_boot_rescan_done = 0;
 static volatile u32 g_boot_rescan_busy = 0;
+static volatile u32 g_boot_rescan_attempted[4] = { 0, 0, 0, 0 };
 
 /*
  * IN buffers: each must fit one EHCI transfer descriptor (XA_USB_IN_MAX from a page
@@ -764,7 +765,8 @@ static void rescan_boot_ports(void *arg)
 		}
 		if (status_change)
 			busy = 1;
-		candidate_mask = connected_mask & ~mapped_mask & ~blocked_mask;
+		candidate_mask = connected_mask & ~mapped_mask & ~blocked_mask &
+			   ~g_boot_rescan_attempted[c];
 		{
 			u32 needed = 0;
 			for (u32 port = 0; port < port_count; port++)
@@ -785,6 +787,8 @@ static void rescan_boot_ports(void *arg)
 
 			/* Native 9199 root-hub event path: change mask + connected mask. */
 			xa_kcall9(args, (void *)K_USBD_PORT_EVENT);
+			g_boot_rescan_attempted[c] |= candidate_mask;
+			BARRIER();
 			queued++;
 			xa_log("usb: queued native root-hub event hub %u mask %02x\n",
 			       c, candidate_mask);
@@ -1469,6 +1473,9 @@ BODY u32 XaThreadC(void *context)
 
 	/* The class driver is linked. Run the native 9199 root-hub event path on Usbd's DPC. */
 	xa_log("xa: rescanning connected USB ports left unclaimed at boot\n");
+	for (u32 c = 0; c < 4; c++)
+		g_boot_rescan_attempted[c] = 0;
+	BARRIER();
 	for (unsigned int attempt = 0; attempt < 4; attempt++) {
 		g_boot_rescan_done = 0;
 		g_boot_rescan_busy = 0;
