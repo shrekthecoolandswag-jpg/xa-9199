@@ -495,6 +495,29 @@ static void usbd_mask_set(u32 mask[3], u32 index)
 /* Walk one sibling chain and every nested hub's child chain. Ownership is
  * shared by both roots in a controller pair, so aliases across either tree
  * are rejected. direct_mask records only immediate children of this root. */
+static int usbd_validate_free_list(u32 base, u32 head_pointer,
+                                   const u32 reserved_mask[3],
+                                   u32 free_mask[3], u32 *free_count)
+{
+	u32 p = *(volatile u32 *)head_pointer;
+	u32 count = 0;
+
+	free_mask[0] = free_mask[1] = free_mask[2] = 0;
+	while (p) {
+		u32 index;
+
+		if (count++ >= K_USBD_RECORD_COUNT ||
+		    !usbd_record_index(p, base, &index) ||
+		    usbd_mask_test(reserved_mask, index) ||
+		    usbd_mask_test(free_mask, index))
+			return 0;
+		usbd_mask_set(free_mask, index);
+		p = *(volatile u32 *)p;
+	}
+	*free_count = count;
+	return 1;
+}
+
 static int usbd_validate_record_chain(u32 base, u32 head, u32 parent_index,
 				      u32 hub_index, const u32 free_mask[3],
 				      const u32 reserved_mask[3], u32 owned_mask[3],
