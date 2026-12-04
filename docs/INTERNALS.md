@@ -105,14 +105,16 @@ including the mass-storage drive containing `launch.ini`, untouched.
 
 This follows hiddriver360's route:
 
-- Each controller is bound as a virtual device with `XamUserBindDeviceCallback`
-  (`0x816D9060`, not exported; its prologue is checked before use), which assigns a user index.
+- Each controller is bound as a virtual device with `XamUserBindDeviceCallback`.
+  It is not exported: the plugin reads it from the 9199 kernel callback table at
+  `0x8013DB1C` and checks its prologue before use. The adjacent Guide callback is read
+  from `0x8013DB18`; the table begins at `0x8013DB0C`.
 - Three functions are hooked: `XInputdReadState` (kernel 486) serves the controller state,
-  `XamInputGetCapabilitiesEx` (xam 685) reports a standard gamepad, and `XamInputSetState`
-  (xam 402) forwards rumble to the controller.
-- The Guide button goes through XAM's registered Guide callback (the entry next to
-  `XamUserBindDeviceCallback` in the kernel's table at `0x80189EA0`), the way the console's
-  own wireless driver reports it. It fires on release after a short press.
+  `XamInputGetCapabilities` (xam 401; 9199 has no `GetCapabilitiesEx` export 685)
+  reports a standard gamepad, and `XamInputSetState` (xam 402) forwards rumble.
+- The Guide button goes through the registered Guide callback, as the console's own
+  wireless driver reports it. Kernel exports 524 and 525 publish the Guide and bind
+  callbacks in that table; the Guide callback fires on release after a short press.
 - Every XAM call (bind, unbind, Guide, notifications) runs on a dedicated thread, never on the
   driver thread.
 
