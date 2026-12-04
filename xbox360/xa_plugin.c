@@ -1690,6 +1690,11 @@ static void start(void)
 	    !check_code(0x800CD7A4, 0x816B000C) ||
 	    !check_code(0x800CD7A8, 0x7D6903A6) ||
 	    !check_code(0x800CD7AC, 0x4E800421) ||
+	    !check_code(0x800CE898, 0x39200000) ||
+	    !check_code(0x800CE89C, 0x3940005F) ||
+	    !check_code(0x800CE8A0, 0x396405F0) ||
+	    !check_code(0x800CE8B8, 0x912B0000) ||
+	    !check_code(0x800CE8BC, 0x396BFFF0) ||
 	    !check_code(0x800CE844, 0x8944000A) ||
 	    !check_code(0x800CE84C, 0x396BDB40) ||
 	    !check_code(0x800CE850, 0x554A103E) ||
