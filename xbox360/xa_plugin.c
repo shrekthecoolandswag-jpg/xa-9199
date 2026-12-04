@@ -610,13 +610,17 @@ static int usbd_root_record_port_masks(u32 base, u32 hub_index, u32 port_count,
 		address = *(volatile u8 *)(record + 10);
 		if (address >= 128)
 			return 0;
-		device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-		if (device) {
-			mapped_mask |= 1u << port;
-		} else if (address == 0) {
-			/* Address zero is still in the default-address phase. */
-			blocked_mask |= 1u << port;
+		if (address == 0) {
+			/* Address zero is bus-global and may belong to another hub.
+			 * An unmarked record is still in default-address enumeration;
+			 * a marked record is stale and must not block recovery. */
+			if (!(flags & 0x80))
+				blocked_mask |= 1u << port;
+			continue;
 		}
+		device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+		if (device)
+			mapped_mask |= 1u << port;
 	}
 	*mapped_out = mapped_mask;
 	*blocked_out = blocked_mask;
