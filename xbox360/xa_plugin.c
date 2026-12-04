@@ -584,16 +584,72 @@ static int usbd_validate_address_table(u32 free_nodes)
 	return 1;
 }
 
+/* Mirror the 9199 node-to-root-port walk at 800D2160, with bounds,
+ * cycle, free-list, and root-chain validation added. node+13 selects the
+ * first 16-byte port record; each record's +13 is its parent index. The
+ * root-level record's +8 bits 2..4 give the physical root-port number. If
+ * node+13 already equals the root-node index, node+8 carries that number. */
+static int usbd_root_port_for_node(u32 base, u32 slot_index, u32 node_state,
+				   u32 root_index, u32 hub_index, u32 port_count,
+				   const u32 free_mask[3],
+				   const u32 reserved_mask[3],
+				   const u32 root_chain_mask[3],
+				   u32 *port_out)
+{
+	u32 seen[3] = { 0, 0, 0 };
+	u32 port = (node_state >> 2) & 7;
+
+	if (slot_index >= K_USBD_RECORD_COUNT)
+		return 0;
+	if (slot_index == root_index) {
+		if (port >= port_count)
+			return 0;
+		*port_out = port;
+		return 1;
+	}
+
+	for (u32 steps = 0; steps < K_USBD_RECORD_COUNT; steps++) {
+		u32 record, parent;
+		u8 flags;
+
+		if (slot_index >= K_USBD_RECORD_COUNT ||
+		    usbd_mask_test(seen, slot_index) ||
+		    usbd_mask_test(free_mask, slot_index) ||
+		    usbd_mask_test(reserved_mask, slot_index))
+			return 0;
+		usbd_mask_set(seen, slot_index);
+		record = base + slot_index * K_USBD_RECORD_SIZE;
+		flags = *(volatile u8 *)(record + 8);
+		if ((flags & 3) != hub_index)
+			return 0;
+		port = (flags >> 2) & 7;
+		parent = *(volatile u8 *)(record + 13);
+		if (parent == root_index) {
+			if (!usbd_mask_test(root_chain_mask, slot_index) ||
+			    port >= port_count)
+				return 0;
+			*port_out = port;
+			return 1;
+		}
+		if (parent >= K_USBD_RECORD_COUNT)
+			return 0;
+		slot_index = parent;
+	}
+	return 0;
+}
+
 static int usbd_device_port_masks(u32 base, u32 hub_index, u32 root_index,
 				  u32 port_count, u32 free_nodes,
+				  const u32 free_mask[3],
+				  const u32 reserved_mask[3],
 				  const u32 root_chain_mask[3],
 				  u32 *mapped_out, u32 *blocked_out)
 {
 	u32 mapped_mask = 0, blocked_mask = 0;
 
 	for (u32 n = 0; n < K_USBD_NODE_COUNT; n++) {
-		u32 node, address, mapped, slot_index, slot, port;
-		u8 flags, state, type, slot_flags;
+		u32 node, address, mapped, slot_index, port;
+		u8 flags, state, type;
 		u32 node_hub;
 
 		if (free_nodes & (1u << n))
@@ -608,22 +664,11 @@ static int usbd_device_port_masks(u32 base, u32 hub_index, u32 root_index,
 		if (node_hub != hub_index)
 			continue;
 
-		/* Device-node +13 is an index into the 96-record pool, not a
-		 * physical port number. Direct root-port records are in this chain;
-		 * their +8 bits 2..4 contain the actual root-port number. */
 		slot_index = *(volatile u8 *)(node + 13);
-		if (slot_index >= K_USBD_RECORD_COUNT)
+		if (!usbd_root_port_for_node(base, slot_index, state, root_index,
+					     hub_index, port_count, free_mask,
+					     reserved_mask, root_chain_mask, &port))
 			return 0;
-		if (!usbd_mask_test(root_chain_mask, slot_index))
-			continue; /* downstream-hub record; this pass handles root ports */
-		slot = base + slot_index * K_USBD_RECORD_SIZE;
-		slot_flags = *(volatile u8 *)(slot + 8);
-		if ((slot_flags & 3) != hub_index ||
-		    *(volatile u8 *)(slot + 13) != root_index)
-			return 0;
-		port = (slot_flags >> 2) & 7;
-		if (port >= port_count)
-			continue;
 
 		address = *(volatile u8 *)(node + 10);
 		if (address >= 128)
@@ -769,8 +814,8 @@ static void rescan_boot_ports(void *arg)
 			continue;
 		}
 		if (!usbd_device_port_masks(base, c, root_index, port_count,
-					    free_nodes, root_chain_mask,
-					    &mapped_mask, &blocked_mask)) {
+					    free_nodes, free_mask, reserved_mask,
+					    root_chain_mask, &mapped_mask, &blocked_mask)) {
 			xa_log("usb: hub %u device-node map inconsistent; skipped\n", c);
 			continue;
 		}
@@ -1689,6 +1734,16 @@ static void start(void)
 	    !check_code(0x800CE5C0, 0x98EB0008) ||
 	    !check_code(0x800CE5E4, 0x992B000D) ||
 	    !check_code(0x800CE5E8, 0x9903000E) ||
+	    !check_code(0x800D2168, 0x8965000D) ||
+	    !check_code(0x800D216C, 0x8BE50008) ||
+	    !check_code(0x800D2170, 0x81440040) ||
+	    !check_code(0x800D2178, 0x81240048) ||
+	    !check_code(0x800D2184, 0x888B000D) ||
+	    !check_code(0x800D2188, 0x8BCB0008) ||
+	    !check_code(0x800D218C, 0x548B203E) ||
+	    !check_code(0x800D2190, 0x57C4F77E) ||
+	    !check_code(0x800D2194, 0x7D6B5214) ||
+	    !check_code(0x800D2198, 0x7F0B4840) ||
 	    !check_code(0x800D3FB8, 0x7D00542C) ||
 	    !check_code(0x800D3FDC, 0x7D00552C) ||
 	    !check_code(0x800D3FE0, 0x7C0006AC) ||
