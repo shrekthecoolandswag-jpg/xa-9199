@@ -662,6 +662,131 @@ static u32 usbd_read_port_status(u32 address)
 	return value;
 }
 
+/* The retail 9199 address table maps a USB address to the device-node pointer
+ * passed to AddDevice. Match that pointer against the direct root-port records
+ * before touching PORTSC; never guess a physical port from a hub number. */
+static int usbd_find_adapter_port(u32 *hub_out, u32 *port_out, u32 *address_out)
+{
+	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
+	u32 found = 0;
+
+	if (pool < 0xe0000000 ||
+	    pool > 0xffffffff - K_USBD_ROOT_HUB_POOL_SIZE || (pool & 15))
+		return 0;
+
+	for (u32 c = 0; c < 4; c++) {
+		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
+		u32 base, root, port_count, port_registers, root_index;
+		u32 index, seen = 0;
+
+		if (hub != pool + usbd_hub_context_offsets[c] ||
+		    *(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76))
+			continue;
+		base = *(volatile u32 *)(hub + 64);
+		root = *(volatile u32 *)(hub + 72);
+		port_count = *(volatile u8 *)(hub + 104);
+		port_registers = *(volatile u32 *)(hub + 112);
+		if (base != pool + usbd_hub_record_offsets[c] ||
+		    *(volatile u32 *)(hub + 68) != pool + usbd_hub_free_head_offsets[c] ||
+		    *(volatile u32 *)(hub + 116) != pool + usbd_hub_controller_offsets[c] ||
+		    *(volatile u8 *)(hub + 106) != c ||
+		    port_count != usbd_hub_port_counts[c] ||
+		    port_registers < usbd_hub_mmio_bases[c] ||
+		    port_registers >= usbd_hub_mmio_bases[c] + 0x100 ||
+		    (port_registers & 3) ||
+		    !usbd_record_index(root, base, &root_index) ||
+		    ((*(volatile u8 *)(root + 8)) & 3) != c)
+			continue;
+
+		index = *(volatile u8 *)(root + 14);
+		while (index != 0xff) {
+			u32 record, port, address, device;
+			u8 flags;
+
+			if (index >= K_USBD_RECORD_COUNT ||
+			    seen++ >= K_USBD_RECORD_COUNT)
+				break;
+			record = base + index * K_USBD_RECORD_SIZE;
+			flags = *(volatile u8 *)(record + 8);
+			if ((flags & 0x80) || (flags & 3) != c)
+				break;
+			port = (flags >> 2) & 7;
+			address = *(volatile u8 *)(record + 10);
+			if (port >= port_count || address >= K_USBD_ADDRESS_COUNT)
+				break;
+			device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
+			if (device == (u32)g_usb.node) {
+				if (found)
+					return 0;
+				*hub_out = c;
+				*port_out = port;
+				*address_out = port_registers +
+					(usbd_hub_port_reg_indices[c] + port) * 4;
+				found = 1;
+			}
+			index = *(volatile u8 *)(record + 15);
+		}
+	}
+	return found ? 1 : 0;
+}
+
+/* EHCI PORTSC is little-endian on the Xenon MMIO window. */
+static void usbd_write_port_status(u32 address, u32 value)
+{
+	__asm__ volatile("stwbrx %0,0,%1" :: "r"(value), "r"(address) : "memory");
+}
+
+/* Put only the adapter's verified EHCI root port into suspend after the
+ * device has accepted DEVICE_REMOTE_WAKEUP. PORTSC change bits are W1C, so
+ * deliberately write zero to them rather than echoing the read value. */
+static int usbd_suspend_adapter_port(void)
+{
+	u32 hub, port, address, status, value;
+
+	if (!usbd_find_adapter_port(&hub, &port, &address)) {
+		xa_log("wake: could not map adapter node %08x to a stable 9199 root port\n",
+		       (u32)g_usb.node);
+		return -1;
+	}
+	if (hub >= 2) {
+		xa_log("wake: adapter is on OHCI root hub %u port %u; EHCI suspend path not used\n",
+		       hub, port);
+		return -1;
+	}
+
+	status = usbd_read_port_status(address);
+	xa_log("wake: adapter EHCI port hub=%u port=%u PORTSC=%08x\n", hub, port, status);
+	if (!(status & 0x00000001) || !(status & 0x00000004) ||
+	    (status & 0x00002000) || (status & 0x00000040) ||
+	    (status & 0x00000100)) {
+		xa_log("wake: adapter EHCI port not safely suspendable (PORTSC=%08x)\n",
+		       status);
+		return -1;
+	}
+	if (status & 0x00000080) {
+		xa_log("wake: adapter EHCI port already suspended (PORTSC=%08x)\n", status);
+		return 0;
+	}
+
+	/* Preserve only stable writable controls: enable, power, owner and wake enables.
+	 * Do not replay CSC/PEC/OCC W1C bits or transient reset/resume controls. */
+	value = status & (0x00000004 | 0x00001000 | 0x00002000 | 0x00700000);
+	value |= 0x00000080; /* PORTSC.Suspend */
+	usbd_write_port_status(address, value);
+
+	for (u32 ms = 0; ms < 100; ms++) {
+		status = usbd_read_port_status(address);
+		if (status & 0x00000080) {
+			xa_log("wake: adapter EHCI port suspended (PORTSC=%08x)\n", status);
+			xa_sleep_ms(10);
+			return 0;
+		}
+		xa_sleep_ms(1);
+	}
+	xa_log("wake: adapter EHCI port did not enter suspend (PORTSC=%08x)\n", status);
+	return -1;
+}
+
 static int usbd_port_change_pending(u32 hub_index, u32 status)
 {
 	/* The two retail controller families expose CSC in different bits. */
@@ -1577,14 +1702,33 @@ static void prepare_remote_wake(void)
 		return;
 	}
 
-	/* Allow controllers to report their power-state transition. */
-	for (u32 ms = 0; ms < 3000 && g_dongle.client_count; ms += 10) {
+	/* OFF/STOP is acknowledged at the GIP session layer. A wireless association
+	 * can remain allocated after the controller has reported power-off, so waiting
+	 * on client_count wastes the shutdown budget without proving more readiness. */
+	for (u32 ms = 0; ms < 1000; ms += 10) {
+		u32 active = 0;
+		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+			struct gip_client *gc = g_dongle.clients[i] ?
+				g_dongle.clients[i]->priv : NULL;
+			if (gc && gc->identified)
+				active++;
+		}
+		if (!active)
+			break;
 		drain_rx();
 		xa_sleep_ms(10);
 	}
-	if (g_dongle.client_count)
-		xa_log("wake: %u controller client(s) remained after GIP shutdown wait\n",
-		       g_dongle.client_count);
+	{
+		u32 active = 0;
+		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+			struct gip_client *gc = g_dongle.clients[i] ?
+				g_dongle.clients[i]->priv : NULL;
+			if (gc && gc->identified)
+				active++;
+		}
+		xa_log("wake: GIP sessions still active=%u; wireless associations=%u\n",
+		       active, g_dongle.client_count);
+	}
 
 	err = xa_dongle_set_pairing(&g_dongle, false);
 	if (err)
@@ -1612,10 +1756,17 @@ static void prepare_remote_wake(void)
 		return;
 	}
 
-	/* Arm device-side USB remote wake only at the end of sleep preparation. */
+	/* Arm device-side USB remote wake, then suspend the verified EHCI port.
+	 * Enabling remote wake on the device alone does not put the USB bus to sleep. */
 	arm_adapter_remote_wake(&g_usb);
 	if (!g_remote_wake_armed) {
 		xa_log("wake: USB remote-wake enable failed; allowing ordinary power-down\n");
+		xa_flush_log();
+		return;
+	}
+	err = usbd_suspend_adapter_port();
+	if (err) {
+		xa_log("wake: host-side USB port suspend failed; allowing ordinary power-down\n");
 		xa_flush_log();
 		return;
 	}
