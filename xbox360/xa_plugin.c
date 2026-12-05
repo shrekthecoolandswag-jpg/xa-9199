@@ -1290,7 +1290,10 @@ static void rumble_test(struct gip_client *gc, int slot)
 static void run_adapter(const u8 *fw, u32 fw_len)
 {
 	int err;
+	u32 pre_ready_dropped;
 
+	/* Suppress RX from a previous session and all firmware/radio bring-up. */
+	xa_usb_rx_set_ready(0);
 	g_usb.reset_pending = 0;
 	BARRIER();
 	memset(&g_dongle, 0, sizeof(g_dongle));
@@ -1331,7 +1334,6 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		return;
 	}
 	xa_log("xa: firmware running\n");
-	xa_usb_rx_set_ready(0);
 
 	for (int i = 0; i < XA_XFER_IN_COUNT; i++) {
 		start_in(&g_usb.in_cmd[i], EP_IN_CMD, in_cmd_buf[i], sizeof(in_cmd_buf[i]));
@@ -1348,8 +1350,9 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	}
 
 	/* The RX ring is intentionally quiet until the radio is ready. */
+	pre_ready_dropped = xa_usb_rx_set_ready(1);
 	xa_log("usb: discarded %u pre-radio IN packets (ring drops=%u errors=%u)\n",
-	       xa_usb_rx_set_ready(1), xa_rx_dropped, xa_rx_errors);
+	       pre_ready_dropped, xa_rx_dropped, xa_rx_errors);
 	err = xa_dongle_set_pairing(&g_dongle, true);
 	if (err) {
 		xa_log("xa: pairing enable failed: %d\n", err);
