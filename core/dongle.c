@@ -48,7 +48,11 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 		      dongle->client_count ? XA_MT_LED_ON : XA_MT_LED_OFF);
 	if (err)
 		xa_log("dongle: LED update failed: %d\n", err);
-	xa_log("dongle: pairing %s\n", enable ? "on" : "off");
+	xa_log("dongle: pairing %s (channel %u, clients %u, window %u ms)\n",
+	       enable ? "on" : "off",
+	       dongle->mt.channel ? dongle->mt.channel->index : 0,
+	       dongle->client_count,
+	       enable ? XA_DONGLE_PAIRING_TIMEOUT_MS : 0);
 	return 0;
 }
 
@@ -60,9 +64,16 @@ static void pairing_scan(struct xa_dongle *dongle, u64 now)
 	dongle->next_scan = now + XA_DONGLE_PAIR_SCAN_INTERVAL_MS;
 
 	/* keep the channel while a client is connected or recently heard from */
-	if (dongle->client_count ||
-	    now < dongle->last_wlan_rx + XA_DONGLE_PAIR_SCAN_INTERVAL_MS)
+	if (dongle->client_count) {
+		xa_log("diag: channel scan held: %u client slot(s) occupied\n",
+		       dongle->client_count);
 		return;
+	}
+	if (now < dongle->last_wlan_rx + XA_DONGLE_PAIR_SCAN_INTERVAL_MS) {
+		xa_log("diag: channel scan held: WLAN traffic %u ms ago\n",
+		       (u32)(now - dongle->last_wlan_rx));
+		return;
+	}
 
 	dongle->scan_idx = (dongle->scan_idx + 1) % XA_MT_NUM_CHANNELS;
 	chan = &dongle->mt.channels[dongle->scan_idx];
@@ -128,6 +139,9 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 		return;
 
 	if (now >= dongle->pairing_until) {
+		xa_log("diag: pairing window expired at channel %u with %u client(s)\n",
+		       dongle->mt.channel ? dongle->mt.channel->index : 0,
+		       dongle->client_count);
 		xa_dongle_set_pairing(dongle, false);
 		return;
 	}
@@ -167,7 +181,10 @@ int xa_dongle_start(struct xa_dongle *dongle)
 	if (err)
 		return err;
 
-	/* Enable the permissive RX filter required for already-paired controllers to reconnect. */
+	/* Preserve the original 17559 startup pairing window; expose its state. */
+	xa_log("diag: opening startup pairing window: %u ms, initial channel %u\n",
+	       XA_DONGLE_PAIRING_TIMEOUT_MS,
+	       dongle->mt.channel ? dongle->mt.channel->index : 0);
 	return xa_dongle_set_pairing(dongle, true);
 }
 
@@ -340,10 +357,13 @@ static int pair_client(struct xa_dongle *dongle, const u8 *addr)
 	xa_log("dongle: pairing request from %02x:%02x:%02x:%02x:%02x:%02x\n", addr[0],
 	       addr[1], addr[2], addr[3], addr[4], addr[5]);
 	err = xa_mt_pair_client(&dongle->mt, addr);
+	xa_log("diag: pair response transmit result=%d\n", err);
 	if (err)
 		return err;
 
-	return xa_dongle_set_pairing(dongle, false);
+	err = xa_dongle_set_pairing(dongle, false);
+	xa_log("diag: pairing close after pair response result=%d\n", err);
+	return err;
 }
 
 static int enable_client_encryption(struct xa_dongle *dongle, u8 wcid)
@@ -431,6 +451,33 @@ static void process_frame(struct xa_dongle *dongle, const u8 *frame, int len,
 		return;
 
 	fc = get_le16(frame);
+	if ((fc & IEEE80211_FCTL_FTYPE) == IEEE80211_FTYPE_MGMT && len >= 24) {
+		static u32 beacon_logs;
+		u16 subtype = (fc & IEEE80211_FCTL_STYPE) >> 4;
+		bool log_frame = true;
+
+		/* Sample beacon loopback; log all other management subtypes. */
+		if (subtype == 8) {
+			beacon_logs++;
+			log_frame = beacon_logs <= 8 || beacon_logs % 100 == 0;
+		}
+		if (log_frame)
+			xa_log("diag: mgmt subtype=%u fc=%04x wcid=%u len=%d ch=%u "
+			       "pairing=%u corrupt=%u DA=%02x:%02x:%02x:%02x:%02x:%02x "
+			       "SA=%02x:%02x:%02x:%02x:%02x:%02x "
+			       "BSSID=%02x:%02x:%02x:%02x:%02x:%02x protected=%u\n",
+			       subtype, fc, wcid, len,
+			       dongle->mt.channel ? dongle->mt.channel->index : 0,
+			       dongle->pairing, dongle->rx_corrupt,
+			       frame[4], frame[5], frame[6], frame[7], frame[8], frame[9],
+			       frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
+			       frame[16], frame[17], frame[18], frame[19], frame[20], frame[21],
+			       !!(fc & IEEE80211_FCTL_PROTECTED));
+		if ((fc & (IEEE80211_FCTL_FTYPE | IEEE80211_FCTL_STYPE)) ==
+		    (IEEE80211_FTYPE_MGMT | XA_MT_WLAN_RESERVED) && body_len >= 2)
+			xa_log("diag: vendor management command=%02x subtype=%02x\n",
+			       body[0], body[1]);
+	}
 	if (xa_debug) {
 		u16 type = fc & (IEEE80211_FCTL_FTYPE | IEEE80211_FCTL_STYPE);
 		bool from_client = false;
@@ -509,22 +556,31 @@ static void process_wlan(struct xa_dongle *dongle, const u8 *data, int len)
 	unsigned int hdr_len;
 	u32 rxinfo, ctl, mpdu_len;
 
-	if (len < XA_MT_RXWI_LEN)
+	if (len < XA_MT_RXWI_LEN) {
+		xa_log("diag: WLAN packet dropped: %d bytes, RXWI requires %u\n",
+		       len, XA_MT_RXWI_LEN);
 		return;
+	}
 
 	rxinfo = get_le32(data);
 	ctl = get_le32(data + 4);
 	data += XA_MT_RXWI_LEN;
 	len -= XA_MT_RXWI_LEN;
-	if (len < 2 || len > (int)sizeof(frame))
+	if (len < 2 || len > (int)sizeof(frame)) {
+		xa_log("diag: WLAN packet dropped after RXWI: payload=%d capacity=%u "
+		       "rxinfo=%08x ctl=%08x\n", len, (u32)sizeof(frame), rxinfo, ctl);
 		return;
+	}
 
 	hdr_len = ieee80211_hdrlen(get_le16(data));
 
 	/* 2 bytes of padding after the 802.11 header */
 	if (rxinfo & MT_RXINFO_L2PAD) {
-		if (len < (int)hdr_len + 2)
+		if (len < (int)hdr_len + 2) {
+			xa_log("diag: WLAN L2PAD frame truncated: len=%d hdr=%u rxinfo=%08x\n",
+			       len, hdr_len, rxinfo);
 			return;
+		}
 		memcpy(frame, data, hdr_len);
 		memcpy(frame + hdr_len, data + hdr_len + 2, len - hdr_len - 2);
 		len -= 2;
@@ -534,15 +590,27 @@ static void process_wlan(struct xa_dongle *dongle, const u8 *data, int len)
 
 	/* drop frames where RXWI claims more than was delivered (own beacon loopback) */
 	mpdu_len = FIELD_GET(MT_RXWI_CTL_MPDU_LEN, ctl);
-	if ((int)mpdu_len > len)
+	if ((int)mpdu_len > len) {
+		xa_log("diag: WLAN MPDU truncated: rxinfo=%08x ctl=%08x claimed=%u "
+		       "available=%d hdr=%u wcid=%u\n", rxinfo, ctl, mpdu_len, len,
+		       hdr_len, FIELD_GET(MT_RXWI_CTL_WCID, ctl));
 		return;
+	}
 
 	/* no real 802.11 frame is this long or shorter than its header */
 	if (mpdu_len > XA_MAX_MPDU_LEN || mpdu_len < hdr_len) {
 		dongle->rx_bad++;
+		xa_log("diag: WLAN MPDU rejected: rxinfo=%08x ctl=%08x mpdu=%u "
+		       "hdr=%u max=%u wcid=%u\n", rxinfo, ctl, mpdu_len, hdr_len,
+		       XA_MAX_MPDU_LEN, FIELD_GET(MT_RXWI_CTL_WCID, ctl));
 		return;
 	}
 	dongle->rx_good++;
+	if ((get_le16(frame) & IEEE80211_FCTL_FTYPE) == IEEE80211_FTYPE_MGMT)
+		xa_log("diag: RXWI rxinfo=%08x ctl=%08x mpdu=%u hdr=%u l2pad=%u "
+		       "wcid=%u channel=%u\n", rxinfo, ctl, mpdu_len, hdr_len,
+		       !!(rxinfo & MT_RXINFO_L2PAD), FIELD_GET(MT_RXWI_CTL_WCID, ctl),
+		       dongle->mt.channel ? dongle->mt.channel->index : 0);
 
 	process_frame(dongle, frame, mpdu_len, hdr_len, FIELD_GET(MT_RXWI_CTL_WCID, ctl));
 }
@@ -565,6 +633,17 @@ void xa_dongle_rx(struct xa_dongle *dongle, const u8 *data, int len)
 
 	info = get_le32(data);
 	port = FIELD_GET(MT_RX_FCE_INFO_D_PORT, info);
+
+	/* Low-volume trace of the actual WLAN receive path. */
+	if (port == MT_WLAN_PORT) {
+		static u32 wlan_packets;
+		wlan_packets++;
+		if (wlan_packets <= 16 || wlan_packets % 64 == 0)
+			xa_log("diag: FCE WLAN packet #%u info=%08x event=%u seq=%u "
+			       "transfer=%d\n", wlan_packets, info,
+			       FIELD_GET(MT_RX_FCE_INFO_EVT_TYPE, info),
+			       FIELD_GET(MT_RX_FCE_INFO_CMD_SEQ, info), len);
+	}
 
 	/* command responses */
 	if (FIELD_GET(MT_RX_FCE_INFO_CMD_SEQ, info) == 0x01)
@@ -590,6 +669,7 @@ void xa_dongle_rx(struct xa_dongle *dongle, const u8 *data, int len)
 		xa_dongle_set_pairing(dongle, true);
 		break;
 	case XA_MT_EVT_PACKET_RX:
+		xa_log("diag: FCE CPU packet-rx info=%08x payload=%d\n", info, len);
 		process_wlan(dongle, data, len);
 		break;
 	case XA_MT_EVT_CLIENT_LOST:
