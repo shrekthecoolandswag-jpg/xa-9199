@@ -524,8 +524,14 @@ int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len)
 {
 	u32 val;
 	int err;
+	u64 started = xa_now_ms(), stage;
 
+	xa_log("trace: mt76 firmware load ENTER fw=%u usb=%p node=%p\n", fw_len,
+	       mt->usb, mt->usb ? mt->usb->node : NULL);
+	stage = xa_now_ms();
 	err = read_register(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, &val);
+	xa_log("trace: mt76 firmware-presence read elapsed=%u result=%d value=%08x\n",
+	       (u32)(xa_now_ms() - stage), err, val);
 	if (err)
 		return err;
 
@@ -534,22 +540,32 @@ int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len)
 		 * adapters that stay powered across host reboots. Reset the MCU
 		 * to ROM, then use the same complete firmware path as a cold boot. */
 		xa_log("mt76: firmware present, resetting MCU to ROM\n");
+		stage = xa_now_ms();
 		err = xa_usb_ctrl(mt->usb, USB_DIR_OUT | USB_TYPE_VENDOR,
 				  MT_VEND_DEV_MODE, 0x01, 0, NULL, 0);
+		xa_log("trace: mt76 MCU-to-ROM request elapsed=%u result=%d\n",
+		       (u32)(xa_now_ms() - stage), err);
 		if (err < 0)
 			return err;
 		xa_sleep_ms(10);
 	}
 
 	xa_log("mt76: uploading firmware (%u bytes)\n", fw_len);
+	stage = xa_now_ms();
 	err = send_firmware(mt, fw, fw_len);
+	xa_log("trace: mt76 firmware transfer elapsed=%u result=%d\n",
+	       (u32)(xa_now_ms() - stage), err);
 	if (err)
 		return err;
 
 	xa_mt_write(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, 0);
 	apply_rf_patch(mt);
 
+	stage = xa_now_ms();
+	xa_log("trace: mt76 start firmware/IVB BEGIN\n");
 	err = load_ivb(mt);
+	xa_log("trace: mt76 start firmware/IVB END elapsed=%u result=%d\n",
+	       (u32)(xa_now_ms() - stage), err);
 	/* a cold chip may drop off USB before it acknowledges the request */
 	if (err == -XA_ETIMEDOUT || err == -XA_ENODEV) {
 		xa_log("mt76: no answer to the firmware start: the chip is restarting\n");
@@ -564,8 +580,11 @@ int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len)
 	if (err)
 		return XA_MT_REENUMERATE;
 
-	return poll_register(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, 0x01, 0x01) ?
-		       0 : -XA_ETIMEDOUT;
+	err = poll_register(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, 0x01, 0x01) ?
+		      0 : -XA_ETIMEDOUT;
+	xa_log("trace: mt76 firmware load EXIT total=%u ms result=%d\n",
+	       (u32)(xa_now_ms() - started), err);
+	return err;
 }
 
 /* ---- radio --------------------------------------------------------------------- */
@@ -981,63 +1000,86 @@ static int clear_stale_clients(struct xa_mt *mt)
 	return 0;
 }
 
+static int mt_trace_result(const char *stage, u64 started, int err)
+{
+	xa_log("trace: radio %s END elapsed=%u ms result=%d\\n",
+	       stage, (u32)(xa_now_ms() - started), err);
+	return err;
+}
+
 int xa_mt_init_radio(struct xa_mt *mt)
 {
 	u8 id[4];
 	int err;
+	u64 started = xa_now_ms(), stage;
 
-	if (!read_efuse(mt, MT_EE_CHIP_ID, id, sizeof(id)))
-		xa_log("mt76: chip id %04x\n", (id[1] << 8) | id[2]);
+	xa_log("trace: radio init ENTER\\n");
+	stage = xa_now_ms();
+	err = read_efuse(mt, MT_EE_CHIP_ID, id, sizeof(id));
+	xa_log("trace: radio chip-id read elapsed=%u result=%d\\n",
+	       (u32)(xa_now_ms() - stage), err);
+	if (!err)
+		xa_log("mt76: chip id %04x\\n", (id[1] << 8) | id[2]);
 
+	stage = xa_now_ms();
 	err = select_function(mt, MT_Q_SELECT, 1);
-	if (err)
-		return err;
+	if (mt_trace_result("select-function", stage, err)) return err;
+	stage = xa_now_ms();
 	err = set_power_mode(mt, MT_RADIO_ON);
-	if (err)
-		return err;
+	if (mt_trace_result("power-on", stage, err)) return err;
+	stage = xa_now_ms();
 	err = load_cr(mt, MT_RF_BBP_CR);
-	if (err)
-		return err;
+	if (mt_trace_result("load-CR", stage, err)) return err;
 
+	stage = xa_now_ms();
 	init_registers(mt);
+	xa_log("trace: radio init-registers END elapsed=%u ms\\n",
+	       (u32)(xa_now_ms() - stage));
 
+	stage = xa_now_ms();
 	err = clear_key_tables(mt);
-	if (err)
-		return err;
-
+	if (mt_trace_result("clear-key-tables", stage, err)) return err;
+	stage = xa_now_ms();
 	err = calibrate_crystal(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("crystal-calibration", stage, err)) return err;
+	stage = xa_now_ms();
 	err = init_address(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("MAC-address-init", stage, err)) return err;
+	stage = xa_now_ms();
 	err = set_idle_time(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("idle-time-init", stage, err)) return err;
+	stage = xa_now_ms();
 	err = calibrate_radio(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("radio-calibration", stage, err)) return err;
+	stage = xa_now_ms();
 	err = init_channels(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("channel-init", stage, err)) return err;
 
 	/* mandatory delay after a channel change */
+	stage = xa_now_ms();
 	xa_sleep_ms(1000);
+	xa_log("trace: radio channel-settle delay END elapsed=%u ms\\n",
+	       (u32)(xa_now_ms() - stage));
 
 	/* Drop controller registrations left in MT76 SRAM by the previous Xbox boot. */
+	stage = xa_now_ms();
 	err = clear_stale_clients(mt);
-	if (err)
-		return err;
+	if (mt_trace_result("clear-stale-clients", stage, err)) return err;
 
 	/* normal traffic routing (a previous wake-on-wireless setup may persist) */
+	stage = xa_now_ms();
 	err = set_wow_traffic(mt, XA_MT_WOW_TO_FIRMWARE);
-	if (err)
-		return err;
+	if (mt_trace_result("WoW-traffic-routing", stage, err)) return err;
+	stage = xa_now_ms();
 	err = set_wow_enable(mt, false);
-	if (err)
-		return err;
+	if (mt_trace_result("WoW-disable", stage, err)) return err;
+	stage = xa_now_ms();
+	err = xa_mt_set_pairing(mt, false);
+	if (mt_trace_result("pairing-off", stage, err)) return err;
 
-	return xa_mt_set_pairing(mt, false);
+	xa_log("trace: radio init EXIT total=%u ms result=0\\n",
+	       (u32)(xa_now_ms() - started));
+	return 0;
 }
 
 void xa_mt_stop_radio(struct xa_mt *mt)
