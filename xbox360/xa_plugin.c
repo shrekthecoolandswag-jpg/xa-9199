@@ -1521,7 +1521,12 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 {
 	int err;
 	u32 pre_ready_dropped;
+	u64 run_started = xa_now_ms(), stage_started;
 
+	xa_log("trace: run_adapter ENTER pid=%04x node=%08x fw=%u generation=%u open=%08x/%08x/%08x/%08x\n",
+	       g_adapter >= 0 ? adapters[g_adapter].pid : 0, (u32)g_usb.node, fw_len,
+	       g_usb.generation, (u32)g_usb.open_status[0], (u32)g_usb.open_status[1],
+	       (u32)g_usb.open_status[2], (u32)g_usb.open_status[3]);
 	g_shutdown_thread_quiesced = 0;
 	BARRIER();
 	g_usb.suspending = 0;
@@ -1539,6 +1544,7 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_log("xa: test mode: the LED command is skipped\n");
 
 	for (int i = 0; i < 4; i++) {
+		xa_log("trace: endpoint[%d] open_status=%08x\n", i, (u32)g_usb.open_status[i]);
 		if (g_usb.open_status[i] < 0) {
 			xa_log("xa: endpoint %d did not open: %08x\n", i, (u32)g_usb.open_status[i]);
 			g_xa.state = XA_FAILED;
@@ -1547,7 +1553,11 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	}
 
 	g_xa.state = XA_FIRMWARE;
+	stage_started = xa_now_ms();
+	xa_log("trace: firmware stage BEGIN t=%u fw=%u\n", (u32)stage_started, fw_len);
 	err = xa_mt_load_firmware(&g_dongle.mt, fw, fw_len);
+	xa_log("trace: firmware stage END elapsed=%u ms result=%d usb_gone=%u broken=%u\n",
+	       (u32)(xa_now_ms() - stage_started), err, g_usb.gone, g_usb.broken);
 	if (err == XA_MT_REENUMERATE) {
 		/* the chip drops off the bus and comes back as a new device; the 360 doesn't
 		 * always notice, and then Usbd keeps talking to the old address */
@@ -1570,13 +1580,20 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	}
 	xa_log("xa: firmware running\n");
 
+	stage_started = xa_now_ms();
+	xa_log("trace: start IN transfers BEGIN count=%u\n", XA_XFER_IN_COUNT * 2);
 	for (int i = 0; i < XA_XFER_IN_COUNT; i++) {
-		start_in(&g_usb.in_cmd[i], EP_IN_CMD, in_cmd_buf[i], sizeof(in_cmd_buf[i]));
-		start_in(&g_usb.in_wlan[i], EP_IN_WLAN, in_wlan_buf[i], sizeof(in_wlan_buf[i]));
+		int cmd_err = start_in(&g_usb.in_cmd[i], EP_IN_CMD, in_cmd_buf[i], sizeof(in_cmd_buf[i]));
+		int wlan_err = start_in(&g_usb.in_wlan[i], EP_IN_WLAN, in_wlan_buf[i], sizeof(in_wlan_buf[i]));
+		xa_log("trace: IN[%d] cmd=%d wlan=%d\n", i, cmd_err, wlan_err);
 	}
+	xa_log("trace: start IN transfers END elapsed=%u ms\n", (u32)(xa_now_ms() - stage_started));
 
 	g_xa.state = XA_RADIO;
+	stage_started = xa_now_ms();
+	xa_log("trace: radio init BEGIN\n");
 	err = xa_dongle_init_radio(&g_dongle);
+	xa_log("trace: radio init END elapsed=%u ms result=%d\n", (u32)(xa_now_ms() - stage_started), err);
 	if (err) {
 		xa_log("xa: radio init failed: %d\n", err);
 		g_xa.last_error = err;
@@ -1586,9 +1603,13 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 
 	/* The RX ring is intentionally quiet until the radio is ready. */
 	pre_ready_dropped = xa_usb_rx_set_ready(1);
-	xa_log("usb: discarded %u pre-radio IN packets (ring drops=%u errors=%u)\n",
+	xa_log("trace: RX ring enabled; pre-ready=%u ring_drops=%u rx_errors=%u\n",
 	       pre_ready_dropped, xa_rx_dropped, xa_rx_errors);
+	stage_started = xa_now_ms();
+	xa_log("trace: pairing enable BEGIN\n");
 	err = xa_dongle_set_pairing(&g_dongle, true);
+	xa_log("trace: pairing enable END elapsed=%u ms result=%d\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err) {
 		xa_log("xa: pairing enable failed: %d\n", err);
 		g_xa.last_error = err;
@@ -1596,9 +1617,14 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		return;
 	}
 	g_xa.state = XA_RUNNING;
+	xa_log("trace: state -> XA_RUNNING total_since_run_adapter=%u ms\n", (u32)(xa_now_ms() - run_started));
 	xa_log("xa: radio up, waiting for controllers\n");
+	stage_started = xa_now_ms();
+	xa_log("trace: READY notification request BEGIN msg=%d\n", XA_NOTIFY_READY);
 	xa_xinput_notify(XA_NOTIFY_READY);
+	xa_log("trace: READY notification request RETURN elapsed=%u ms\n", (u32)(xa_now_ms() - stage_started));
 	xa_usb_out_async(1); /* steady state: never block the loop on an OUT */
+	xa_log("trace: async OUT enabled; adapter startup complete total=%u ms\n", (u32)(xa_now_ms() - run_started));
 
 	while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
 	       !g_usb.suspending && !g_usb.reset_pending && !g_release) {
@@ -1629,10 +1655,14 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_sleep_ms(2);
 	}
 	if (g_shutdown_requested) {
+		xa_log("trace: run_adapter EXIT reason=shutdown-request elapsed=%u ms\n", (u32)(xa_now_ms() - run_started));
 		g_shutdown_thread_quiesced = 1;
 		BARRIER();
 		return;
 	}
+	xa_log("trace: run_adapter EXIT gone=%u broken=%u resetting=%u suspending=%u reset_pending=%u release=%u elapsed=%u ms\n",
+	       g_usb.gone, g_usb.broken, g_usb.resetting, g_usb.suspending, g_usb.reset_pending,
+	       g_release, (u32)(xa_now_ms() - run_started));
 	xa_usb_out_async(0); /* back to synchronous for any teardown / next bring-up */
 	if (g_usb.broken)
 		xa_log("xa: a USB transfer timed out; waiting for the adapter to be re-plugged\n");
@@ -1927,6 +1957,9 @@ BODY u32 XaThreadC(void *context)
 				do_release();
 			wait_ms(10);
 		}
+		xa_log("trace: adapter wait released node=%08x pid=%04x generation=%u state=%u\n",
+		       (u32)g_usb.node, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
+		       g_usb.generation, g_xa.state);
 		node = g_usb.node;
 		generation = g_usb.generation;
 		a = g_adapter;
