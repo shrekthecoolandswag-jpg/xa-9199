@@ -896,12 +896,3 @@ void gip_client_free(struct gip_client *gc)
 	free(gc);
 }
 
-/* Power down the controller before the adapter enters wake-on-wireless. */
-int gip_power_off(struct gip_client *gc)
-{
-	u8 mode = GIP_PWR_OFF;
-
-	if (!gc)
-		return -XA_EINVAL;
-	return send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, &mode, sizeof(mode));
-}
