@@ -165,26 +165,36 @@ int xa_dongle_start(struct xa_dongle *dongle)
  * Reset only when no client is carrying live traffic, and at most once/minute. */
 static u64 last_adapter_reset;
 
-static int reset_after_wcid_failure(struct xa_dongle *dongle)
+static int reset_after_stalled_association(struct xa_dongle *dongle, const char *reason)
 {
 	u64 now = xa_now_ms();
 	int err;
 
+	/* Never reset the radio underneath a controller that is carrying traffic. */
 	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
 		struct xa_client *client = dongle->clients[i];
 
 		if (client && client->active) {
-			xa_log("dongle: not resetting after WCID failure; client %d is active\n",
-			       client->wcid);
+			xa_log("dongle: not resetting after %s; client %d is active\n",
+			       reason, client->wcid);
 			return 0;
 		}
 	}
 	if (last_adapter_reset && now < last_adapter_reset + XA_DONGLE_RESET_INTERVAL_MS) {
-		xa_log("dongle: WCID reset rate limit still active\n");
+		xa_log("dongle: adapter-reset rate limit active after %s\n", reason);
 		return 0;
 	}
 
-	xa_log("dongle: firmware ignored WCID address; resetting adapter USB session\n");
+	/* Free half-open software sessions before USB re-enumeration; the USB
+	 * reset then flushes their pending hardware cleanup commands. */
+	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+		struct xa_client *client = dongle->clients[i];
+
+		if (client)
+			remove_client(dongle, client->wcid);
+	}
+
+	xa_log("dongle: %s; resetting adapter USB session\n", reason);
 	err = xa_usb_reset(dongle->mt.usb);
 	if (err) {
 		xa_log("dongle: adapter reset request failed: %d\n", err);
@@ -206,12 +216,36 @@ static int add_client(struct xa_dongle *dongle, const u8 *addr)
 		if (!client || memcmp(client->address, addr, ETH_ALEN))
 			continue;
 
-		/* silent since: it never got our association response */
+		/* Repeated association without any GIP traffic is a half-open session.
+		 * Retry the full WCID setup, and reset the original adapter after three
+		 * retries if no live client would be interrupted. */
 		if (!client->active) {
-			if (xa_debug)
-				xa_log("dongle: client %d asks again, resending the response\n",
-				       client->wcid);
-			return xa_mt_send_assoc_response(&dongle->mt, addr);
+			if (client->assoc_retries < 3)
+				client->assoc_retries++;
+			if (client->assoc_retries >= 3) {
+				int reset = reset_after_stalled_association(
+					dongle, "client repeated association without GIP traffic");
+
+				if (reset > 0)
+					return 0;
+				if (reset < 0)
+					return reset;
+			}
+
+			err = xa_mt_associate_client(&dongle->mt, client->wcid, addr,
+						     &addr_ignored);
+			if (!err)
+				client->associated_at = xa_now_ms();
+			if (addr_ignored) {
+				int reset = reset_after_stalled_association(
+					dongle, "firmware ignored WCID address");
+
+				if (reset > 0)
+					return 0;
+				if (reset < 0)
+					return reset;
+			}
+			return err;
 		}
 
 		/* it had a session and restarted: start over */
@@ -235,8 +269,17 @@ static int add_client(struct xa_dongle *dongle, const u8 *addr)
 	memcpy(client->address, addr, ETH_ALEN);
 
 	err = xa_mt_associate_client(&dongle->mt, client->wcid, addr, &addr_ignored);
-	if (addr_ignored)
-		reset_after_wcid_failure(dongle);
+	if (addr_ignored) {
+		int reset = reset_after_stalled_association(dongle,
+						    "firmware ignored WCID address");
+
+		if (reset > 0) {
+			free(client);
+			return 0;
+		}
+		if (reset < 0)
+			err = reset;
+	}
 	if (!err && !dongle->pairing) {
 		int led_err = set_led(dongle, XA_MT_LED_ON);
 

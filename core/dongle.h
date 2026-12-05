@@ -32,6 +32,7 @@ struct xa_client {
 	bool active; /* has sent data since it associated */
 	u64 associated_at;
 	bool gip_started;
+	u8 assoc_retries;
 	void *priv;  /* owned by the protocol layer */
 };
 
