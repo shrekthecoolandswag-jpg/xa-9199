@@ -1707,9 +1707,9 @@ static void prepare_remote_wake(void)
 	u64 prep_started = xa_now_ms(), stage_started;
 
 	g_wow_ready = 0;
-	xa_log("trace: wake preparation ENTER node=%08x pid=%04x state=%u out_async=%u\n",
+	xa_log("trace: wake preparation ENTER node=%08x pid=%04x state=%u\n",
 	       (u32)g_usb.node, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
-	       g_xa.state, xa_out_async);
+	       g_xa.state);
 	if (!g_usb.node || g_usb.gone || g_usb.broken || g_adapter < 0 ||
 	    adapters[g_adapter].pid != 0x02E6) {
 		xa_log("wake: preparation skipped (adapter unavailable or not original 02e6)\n");
@@ -1866,7 +1866,7 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 				u64 wait_started = xa_now_ms();
 				for (u32 ms = 0; ms < 4500 && !g_shutdown_thread_quiesced; ms++)
 					xa_sleep_ms(1);
-				xa_log("trace: HAL shutdown handoff wait elapsed=%u ms quiesced=%u wow_ready=%u\\n",
+				xa_log("trace: HAL shutdown handoff wait elapsed=%u ms quiesced=%u wow_ready=%u\n",
 				       (u32)(xa_now_ms() - wait_started),
 				       g_shutdown_thread_quiesced, g_wow_ready);
 			}
