@@ -1044,6 +1044,21 @@ void xa_mt_stop_radio(struct xa_mt *mt)
 	xa_mt_write(mt, MT_MAC_SYS_CTRL, 0);
 }
 
+/* Mirror xone's MT7612 suspend sequence. The MCU keeps listening for the
+ * controller's wake traffic and forwards it to the USB host. */
+int xa_mt_suspend_radio(struct xa_mt *mt)
+{
+	int err;
+
+	xa_mt_write(mt, MT_BEACON_TIME_CFG, 0);
+	xa_mt_write(mt, MT_MAC_SYS_CTRL, 0);
+
+	err = set_wow_enable(mt, true);
+	if (err)
+		return err;
+	return set_wow_traffic(mt, XA_MT_WOW_TO_HOST);
+}
+
 /* ---- beacon and pairing -------------------------------------------------------- */
 
 static int write_beacon(struct xa_mt *mt, bool pair)

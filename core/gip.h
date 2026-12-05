@@ -82,9 +82,17 @@ struct gip_client {
 	u64 rumble_last;
 };
 
+enum gip_power_mode {
+	GIP_PWR_ON = 0x00,
+	GIP_PWR_SLEEP = 0x01,
+	GIP_PWR_OFF = 0x04,
+	GIP_PWR_RESET = 0x07,
+};
+
 struct gip_client *gip_client_new(struct xa_client *xc, const struct gip_ops *ops, void *user);
 void gip_client_free(struct gip_client *gc);
 void gip_rx(struct gip_client *gc, const u8 *data, int len);
+int gip_power_off(struct gip_client *gc);
 
 /* motor strengths 0..100: main left/right, impulse triggers left/right */
 void gip_set_rumble(struct gip_client *gc, u8 left, u8 right, u8 trigger_left,

@@ -30,6 +30,7 @@ struct xa_usb {
 	volatile int gone;    /* set when the kernel removes the device */
 	volatile int broken;  /* a transfer timed out: its block may still be queued */
 	volatile int resetting; /* stopping IN requeue while a device reset is prepared */
+	volatile int suspending; /* stopping IN requeue for the shutdown wake handoff */
 	volatile int reset_pending; /* persist until the new device session is initialized */
 	volatile u32 generation; /* increments for each AddDevice, even if the node address repeats */
 
@@ -69,6 +70,7 @@ void xa_usb_out_async(int on);
  * drains the ring with xa_usb_rx_next().
  */
 int xa_usb_start_in(struct xa_usb *usb, struct xa_xfer *x, u8 ep, u8 *buf, u32 size);
+int xa_usb_stop_in(struct xa_usb *usb);
 
 /* the most one EHCI transfer descriptor covers, counted from the buffer's page start.
  * An IN transfer must fit in one: Usbd sets no alternate-next pointer, so after a short

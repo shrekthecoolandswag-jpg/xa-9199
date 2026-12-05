@@ -290,7 +290,7 @@ long XaInDoneC(struct usbd_transfer *t, long status)
 	/* straight back to Usbd, as xone resubmits its URBs; not after a cancel or once the
 	 * device is going away (Usbd completes everything with an error status then) */
 	if ((u32)status != STATUS_CANCELLED && usb && usb->node && !usb->gone &&
-	    !usb->broken && !usb->resetting && !usb->reset_pending) {
+	    !usb->broken && !usb->resetting && !usb->suspending && !usb->reset_pending) {
 		prep_in(x);
 		usbd.queue_async_transfer(usb->node, x);
 	} else {
@@ -303,7 +303,8 @@ long XaInDoneC(struct usbd_transfer *t, long status)
 
 int xa_usb_start_in(struct xa_usb *usb, struct xa_xfer *x, u8 ep, u8 *buf, u32 size)
 {
-	if (!usb->node || usb->gone || usb->broken || usb->resetting || usb->reset_pending)
+	if (!usb->node || usb->gone || usb->broken || usb->resetting ||
+	    usb->suspending || usb->reset_pending)
 		return -XA_ENODEV;
 	if (((u32)buf & 0xfff) + size > XA_USB_IN_MAX) {
 		xa_log("usb: IN buffer %08x+%#x spans two transfer descriptors\n", (u32)buf, size);
@@ -570,6 +571,35 @@ static int cancel_for_reset(struct xa_usb *usb, struct xa_xfer *x, void *node)
 		xa_sleep_ms(1);
 	}
 	BARRIER();
+	return 0;
+}
+
+/* Stop the four continuously requeued bulk-IN transfers before MT7612 WoW.
+ * Keep the control and bulk-OUT paths usable for the final firmware commands. */
+int xa_usb_stop_in(struct xa_usb *usb)
+{
+	struct xa_xfer *in[XA_XFER_IN_COUNT * 2];
+	void *node;
+	int err;
+
+	if (!usb || !usb->node || usb->gone || usb->broken)
+		return -XA_ENODEV;
+	node = usb->node;
+	usb->suspending = 1;
+	BARRIER();
+
+	for (int i = 0; i < XA_XFER_IN_COUNT; i++) {
+		in[i] = &usb->in_cmd[i];
+		in[XA_XFER_IN_COUNT + i] = &usb->in_wlan[i];
+	}
+	for (int i = 0; i < XA_XFER_IN_COUNT * 2; i++) {
+		err = cancel_for_reset(usb, in[i], node);
+		if (err) {
+			usb->broken = 1;
+			xa_log("usb: could not stop IN transfer for wake mode: %d\n", err);
+			return err;
+		}
+	}
 	return 0;
 }
 

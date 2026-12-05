@@ -87,6 +87,7 @@ void xa_mt_put_txwi(u8 *p, u16 flags, u16 rate, u8 ack_ctl, u8 wcid, u16 len);
 int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len);
 int xa_mt_init_radio(struct xa_mt *mt);
 void xa_mt_stop_radio(struct xa_mt *mt);
+int xa_mt_suspend_radio(struct xa_mt *mt);
 int xa_mt_set_led_mode(struct xa_mt *mt, enum xa_mt_led_mode mode);
 
 /* debugging: raw register access (MT_VEND_TYPE_CFG in addr selects the CFG space) */
