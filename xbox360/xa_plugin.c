@@ -1913,14 +1913,13 @@ BODY u32 XaThreadC(void *context)
 		int err, attempts = 0;
 		u64 stage = xa_now_ms();
 
-		do {
-			err = xa_xinput_init();
+		for (unsigned int ms = 0;; ms += 250) {
 			attempts++;
-			if (err == -XA_ENODEV && attempts * 250 < BOOT_RETRY_MS)
-				wait_ms(250);
-			else
+			err = xa_xinput_init();
+			if (err != -XA_ENODEV || ms >= BOOT_RETRY_MS)
 				break;
-		} while (1);
+			wait_ms(250);
+		}
 		xa_log("xa: xinput setup result %d\n", err);
 		xa_log("trace: XInput init attempts=%d elapsed=%u ms result=%d\n",
 		       attempts, (u32)(xa_now_ms() - stage), err);
@@ -1973,18 +1972,18 @@ BODY u32 XaThreadC(void *context)
 		for (unsigned int attempt = 0; attempt < 120; attempt++) {
 			attempts++;
 			g_boot_rescan_done = 0;
-		g_boot_rescan_busy = 0;
-		BARRIER();
-		xa_usbd_run(rescan_boot_ports, NULL);
-		for (unsigned int ms = 0; ms < 500 && !g_boot_rescan_done; ms += 10)
-			wait_ms(10);
-		BARRIER();
-		if (!g_boot_rescan_done) {
-			xa_log("usb: boot rescan DPC did not complete\n");
-			break;
-		}
-		if (!g_boot_rescan_busy)
-			break;
+			g_boot_rescan_busy = 0;
+			BARRIER();
+			xa_usbd_run(rescan_boot_ports, NULL);
+			for (unsigned int ms = 0; ms < 500 && !g_boot_rescan_done; ms += 10)
+				wait_ms(10);
+			BARRIER();
+			if (!g_boot_rescan_done) {
+				xa_log("usb: boot rescan DPC did not complete\n");
+				break;
+			}
+			if (!g_boot_rescan_busy)
+				break;
 			if (attempt != 119)
 				wait_ms(250);
 		}
