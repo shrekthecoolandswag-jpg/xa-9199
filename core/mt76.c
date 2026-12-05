@@ -582,7 +582,7 @@ static int get_channel_power(struct xa_mt *mt, struct xa_mt_channel *chan)
 
 static int init_channels(struct xa_mt *mt)
 {
-	int err;
+	int err, pow = 0;
 
 	/* promiscuous mode while evaluating */
 	xa_mt_write(mt, MT_RX_FILTR_CFG, 0x014f13);
@@ -598,13 +598,15 @@ static int init_channels(struct xa_mt *mt)
 		err = xa_mt_switch_channel(mt, chan);
 		if (err)
 			return err;
-	}
 
-	/* Match xone: use the final evaluated channel as the preferred channel.
-	 * The firmware receives the complete candidate list below and selects
-	 * the operating channel; choosing a local EFUSE-power maximum here makes
-	 * XA and xone advertise different initial channels. */
-	mt->channel = &mt->channels[XA_MT_NUM_CHANNELS - 1];
+		/* Preserve the known-good EFUSE transmit-power selection from #69. */
+		if (chan->power > pow) {
+			mt->channel = chan;
+			pow = chan->power;
+		}
+	}
+	if (!mt->channel)
+		mt->channel = &mt->channels[XA_MT_NUM_CHANNELS - 1];
 
 	xa_mt_write(mt, MT_RX_FILTR_CFG, 0x017f17);
 	xa_log("mt76: channel %u\n", mt->channel->index);
