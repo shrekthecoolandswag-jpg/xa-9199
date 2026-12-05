@@ -579,6 +579,8 @@ HOOK u32 XaXamThreadC(void *context)
 			xam_tail++;
 			xa_log("trace: XAM dequeue req=%u slot=%d head=%u tail=%u depth=%u\n",
 			       r >> 8, slot, xam_head, xam_tail, xam_head - xam_tail);
+			xa_log("trace: XAM dequeue req=%u slot=%d head=%u tail=%u depth=%u\n",
+			       r >> 8, slot, xam_head, xam_tail, xam_head - xam_tail);
 			if (r >> 8 == REQ_BIND)
 				do_bind(slot);
 			else if (r >> 8 == REQ_UNBIND)
