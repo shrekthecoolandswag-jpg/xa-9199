@@ -109,6 +109,12 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 		dongle->next_rx_check = now + 2000;
 	}
 
+	/* Match the original 17559 driver and upstream xone: channel hopping is
+	 * only for the pairing window. Once it closes, keep the adapter on the
+	 * controller's remembered channel so a later power-on can reconnect. */
+	if (!dongle->pairing)
+		return;
+
 	/* A failed first GIP packet must not occupy a WCID forever. */
 	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
 		struct xa_client *client = dongle->clients[i];
