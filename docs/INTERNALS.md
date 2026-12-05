@@ -24,9 +24,8 @@ and 0x85 (radio frames), bulk OUT 0x04–0x09, 512-byte packets.
 
 Start-up: the firmware (≈70 KB) is uploaded with vendor control requests and bulk OUT; on a
 warm adapter the running firmware is reset instead. Then the radio is initialised (calibration,
-channels, MAC address, beacon). Normal startup leaves pairing disabled so previously
-paired controllers can reconnect on a stable channel; the adapter's pair button
-(`XA_MT_EVT_BUTTON`) opens the 60-second pairing window.
+channels, MAC address, beacon) and pairing is switched on for 60 seconds. The adapter's pair
+button (`XA_MT_EVT_BUTTON`) reopens pairing.
 
 Controllers: 802.11 association, then GIP. The v2 security handshake uses ECDH P-256, a
 transcript hash and an HMAC-SHA256 PRF to derive each controller's key; the key goes to the
