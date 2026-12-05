@@ -41,35 +41,9 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 		u64 now = xa_now_ms();
 
 		dongle->pairing_until = now + XA_DONGLE_PAIRING_TIMEOUT_MS;
-		dongle->last_wlan_rx = now;
-		dongle->next_scan = now + XA_DONGLE_PAIR_SCAN_INTERVAL_MS;
-		dongle->scan_idx = 0;
-		for (int i = 0; i < XA_MT_NUM_CHANNELS; i++)
-			if (dongle->mt.channel == &dongle->mt.channels[i])
-				dongle->scan_idx = i;
 	}
 
 	return 0;
-}
-
-static void pairing_scan(struct xa_dongle *dongle, u64 now)
-{
-	struct xa_mt_channel *chan;
-
-	dongle->next_scan = now + XA_DONGLE_PAIR_SCAN_INTERVAL_MS;
-
-	/* keep the channel while a client is connected or recently heard from */
-	if (dongle->client_count ||
-	    now < dongle->last_wlan_rx + XA_DONGLE_PAIR_SCAN_INTERVAL_MS)
-		return;
-
-	dongle->scan_idx = (dongle->scan_idx + 1) % XA_MT_NUM_CHANNELS;
-	chan = &dongle->mt.channels[dongle->scan_idx];
-	if (!xa_mt_switch_channel(&dongle->mt, chan))
-		dongle->mt.channel = chan;
-	if (xa_debug)
-		xa_log("dongle: pairing scan on channel %u\n", chan->index);
-	dongle->last_wlan_rx = now;
 }
 
 void xa_dongle_poll(struct xa_dongle *dongle)
@@ -99,8 +73,6 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 		return;
 	}
 
-	if (now >= dongle->next_scan && !dongle->no_scan)
-		pairing_scan(dongle, now);
 }
 
 static int remove_client(struct xa_dongle *dongle, u8 wcid);
@@ -333,8 +305,6 @@ static void process_frame(struct xa_dongle *dongle, const u8 *frame, int len,
 	case IEEE80211_FTYPE_DATA | IEEE80211_STYPE_QOS_DATA:
 		if (wcid && wcid <= XA_DONGLE_MAX_CLIENTS && dongle->clients[wcid - 1]) {
 			dongle->clients[wcid - 1]->active = true;
-			if (dongle->pairing)
-				dongle->last_wlan_rx = xa_now_ms();
 			if (dongle->ops && dongle->ops->client_data)
 				dongle->ops->client_data(dongle->clients[wcid - 1], body, body_len);
 		}
@@ -344,8 +314,6 @@ static void process_frame(struct xa_dongle *dongle, const u8 *frame, int len,
 		 * never take a client while the received data is known to be corrupt */
 		if (!ether_addr_is_valid(frame + 10) || dongle->rx_corrupt)
 			break;
-		if (dongle->pairing)
-			dongle->last_wlan_rx = xa_now_ms();
 		add_client(dongle, frame + 10);
 		break;
 	case IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_DISASSOC:
@@ -355,8 +323,6 @@ static void process_frame(struct xa_dongle *dongle, const u8 *frame, int len,
 		if (body_len < 2 || body[0] != XA_MT_WLAN_RESERVED)
 			break;
 		if (body[1] == XA_MT_CLIENT_PAIR_REQ) {
-			if (dongle->pairing)
-				dongle->last_wlan_rx = xa_now_ms();
 			pair_client(dongle, frame + 10);
 		} else if (body[1] == XA_MT_CLIENT_ENABLE_ENCRYPTION) {
 			enable_client_encryption(dongle, wcid);
