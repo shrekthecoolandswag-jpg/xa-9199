@@ -189,14 +189,22 @@ void xa_dongle_stop(struct xa_dongle *dongle)
 int xa_dongle_init_radio(struct xa_dongle *dongle)
 {
 	int err = 0;
+	u64 total = xa_now_ms();
 
 	for (int i = 0; i < 3; i++) {
+		u64 stage = xa_now_ms();
+
+		xa_log("trace: dongle radio-init attempt %u BEGIN\n", i + 1);
 		err = xa_mt_init_radio(&dongle->mt);
+		xa_log("trace: dongle radio-init attempt %u END elapsed=%u ms result=%d\n",
+		       i + 1, (u32)(xa_now_ms() - stage), err);
 		if (err != -XA_ETIMEDOUT)
 			break;
 		xa_log("dongle: radio init timed out, retrying\n");
 		xa_sleep_ms(500);
 	}
+	xa_log("trace: dongle radio-init total=%u ms final=%d\n",
+	       (u32)(xa_now_ms() - total), err);
 	return err;
 }
 
