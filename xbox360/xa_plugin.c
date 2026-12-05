@@ -1688,22 +1688,9 @@ static void prepare_remote_wake(void)
 		return;
 	}
 
-	/* OFF/STOP is acknowledged at the GIP session layer. A wireless association
-	 * can remain allocated after the controller has reported power-off, so waiting
-	 * on client_count wastes the shutdown budget without proving more readiness. */
-	for (u32 ms = 0; ms < 1000; ms += 10) {
-		u32 active = 0;
-		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
-			struct gip_client *gc = g_dongle.clients[i] ?
-				g_dongle.clients[i]->priv : NULL;
-			if (gc && gc->identified)
-				active++;
-		}
-		if (!active)
-			break;
-		drain_rx();
-		xa_sleep_ms(10);
-	}
+	/* OFF/STOP has been sent and flushed. Do not spend the shutdown window
+	 * waiting for wireless-session bookkeeping: associations may remain allocated
+	 * after GIP power-off, and this wait does not make USB remote wake more ready. */
 	{
 		u32 active = 0;
 		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
@@ -1712,10 +1699,9 @@ static void prepare_remote_wake(void)
 			if (gc && gc->identified)
 				active++;
 		}
-		xa_log("wake: GIP sessions still active=%u; wireless associations=%u\n",
+		xa_log("wake: proceeding without GIP disconnect wait; active sessions=%u, associations=%u\\n",
 		       active, g_dongle.client_count);
 	}
-
 	err = xa_dongle_set_pairing(&g_dongle, false);
 	if (err)
 		xa_log("wake: pairing-off command failed: %d\n", err);
