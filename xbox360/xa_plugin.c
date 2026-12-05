@@ -1704,19 +1704,26 @@ static u8 *current_kthread(void)
 static void prepare_remote_wake(void)
 {
 	int err;
+	u64 prep_started = xa_now_ms(), stage_started;
 
 	g_wow_ready = 0;
+	xa_log("trace: wake preparation ENTER node=%08x pid=%04x state=%u out_async=%u rx_ready=%u\\n",
+	       (u32)g_usb.node, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
+	       g_xa.state, xa_out_async, xa_usb_rx_ready());
 	if (!g_usb.node || g_usb.gone || g_usb.broken || g_adapter < 0 ||
 	    adapters[g_adapter].pid != 0x02E6) {
-		xa_log("wake: preparation skipped (adapter unavailable or not original 02e6)\n");
+		xa_log("wake: preparation skipped (adapter unavailable or not original 02e6)\\n");
 		xa_flush_log();
 		return;
 	}
 
-	xa_log("wake: preparing original 02e6 adapter for Guide wake\n");
+	xa_log("wake: preparing original 02e6 adapter for Guide wake\\n");
+	stage_started = xa_now_ms();
 	err = xa_usb_out_flush(&g_usb);
+	xa_log("trace: wake initial OUT flush elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err && err != -XA_EIO) {
-		xa_log("wake: controller traffic flush failed: %d\n", err);
+		xa_log("wake: controller traffic flush failed: %d\\n", err);
 		xa_flush_log();
 		return;
 	}
@@ -1727,20 +1734,25 @@ static void prepare_remote_wake(void)
 			g_dongle.clients[i]->priv : NULL;
 		if (!gc)
 			continue;
+		stage_started = xa_now_ms();
 		err = gip_power_off(gc);
+		xa_log("trace: wake GIP OFF/STOP client=%d elapsed=%u ms result=%d\\n",
+		       i + 1, (u32)(xa_now_ms() - stage_started), err);
 		if (err)
-			xa_log("wake: GIP OFF/STOP failed for client %d: %d\n", i + 1, err);
+			xa_log("wake: GIP OFF/STOP failed for client %d: %d\\n", i + 1, err);
 	}
+	stage_started = xa_now_ms();
 	err = xa_usb_out_flush(&g_usb);
+	xa_log("trace: wake GIP OUT flush elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err && err != -XA_EIO) {
-		xa_log("wake: GIP shutdown flush failed: %d\n", err);
+		xa_log("wake: GIP shutdown flush failed: %d\\n", err);
 		xa_flush_log();
 		return;
 	}
 
-	/* OFF/STOP has been sent and flushed. Do not spend the shutdown window
-	 * waiting for wireless-session bookkeeping: associations may remain allocated
-	 * after GIP power-off, and this wait does not make USB remote wake more ready. */
+	/* OFF/STOP has been sent and flushed. Association bookkeeping is not a
+	 * readiness condition for USB remote wake, so don't wait for it here. */
 	{
 		u32 active = 0;
 		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
@@ -1752,50 +1764,69 @@ static void prepare_remote_wake(void)
 		xa_log("wake: proceeding without GIP disconnect wait; active sessions=%u, associations=%u\\n",
 		       active, g_dongle.client_count);
 	}
+	stage_started = xa_now_ms();
 	err = xa_dongle_set_pairing(&g_dongle, false);
+	xa_log("trace: wake pairing-off elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err)
-		xa_log("wake: pairing-off command failed: %d\n", err);
+		xa_log("wake: pairing-off command failed: %d\\n", err);
+	stage_started = xa_now_ms();
 	err = xa_usb_out_flush(&g_usb);
+	xa_log("trace: wake pairing OUT flush elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err && err != -XA_EIO) {
-		xa_log("wake: pairing-off flush failed: %d\n", err);
+		xa_log("wake: pairing-off flush failed: %d\\n", err);
 		xa_flush_log();
 		return;
 	}
 
 	xa_usb_out_async(0);
 	xa_usb_rx_set_ready(0);
+	stage_started = xa_now_ms();
 	err = xa_usb_stop_in(&g_usb);
+	xa_log("trace: wake stop-IN elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err) {
-		xa_log("wake: could not quiesce USB receive transfers: %d\n", err);
+		xa_log("wake: could not quiesce USB receive transfers: %d\\n", err);
 		xa_flush_log();
 		return;
 	}
 
+	stage_started = xa_now_ms();
 	err = xa_mt_suspend_radio(&g_dongle.mt);
+	xa_log("trace: wake MT7612 suspend elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err) {
-		xa_log("wake: MT7612 WoW setup failed: %d\n", err);
+		xa_log("wake: MT7612 WoW setup failed: %d\\n", err);
 		xa_flush_log();
 		return;
 	}
 
-	/* Arm device-side USB remote wake, then suspend the verified EHCI port.
-	 * Enabling remote wake on the device alone does not put the USB bus to sleep. */
+	/* Arm device-side USB remote wake, then suspend the verified EHCI port. */
+	stage_started = xa_now_ms();
 	arm_adapter_remote_wake(&g_usb);
+	xa_log("trace: wake device remote-wake arm elapsed=%u ms armed=%u\\n",
+	       (u32)(xa_now_ms() - stage_started), g_remote_wake_armed);
 	if (!g_remote_wake_armed) {
-		xa_log("wake: USB remote-wake enable failed; allowing ordinary power-down\n");
+		xa_log("wake: USB remote-wake enable failed; allowing ordinary power-down\\n");
 		xa_flush_log();
 		return;
 	}
+	stage_started = xa_now_ms();
 	err = usbd_suspend_adapter_port();
+	xa_log("trace: wake EHCI port suspend elapsed=%u ms result=%d\\n",
+	       (u32)(xa_now_ms() - stage_started), err);
 	if (err) {
-		xa_log("wake: host-side USB port suspend failed; allowing ordinary power-down\n");
+		xa_log("wake: host-side USB port suspend failed; allowing ordinary power-down\\n");
 		xa_flush_log();
 		return;
 	}
 
 	g_wow_ready = 1;
 	BARRIER();
-	xa_log("wake: MT7612 WoW active and USB remote wake armed\n");
+	xa_log("wake: MT7612 WoW active and USB remote wake armed\\n");
+	xa_log("trace: wake preparation COMPLETE total=%u ms\\n",
+	       (u32)(xa_now_ms() - prep_started));
 	xa_flush_log();
 }
 
@@ -1831,9 +1862,14 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 			xa_log("wake: requesting driver-thread suspend preparation\n");
 			g_shutdown_requested = 1;
 			BARRIER();
-
-			for (u32 ms = 0; ms < 4500 && !g_shutdown_thread_quiesced; ms++)
-				xa_sleep_ms(1);
+			{
+				u64 wait_started = xa_now_ms();
+				for (u32 ms = 0; ms < 4500 && !g_shutdown_thread_quiesced; ms++)
+					xa_sleep_ms(1);
+				xa_log("trace: HAL shutdown handoff wait elapsed=%u ms quiesced=%u wow_ready=%u\\n",
+				       (u32)(xa_now_ms() - wait_started),
+				       g_shutdown_thread_quiesced, g_wow_ready);
+			}
 
 			if (g_shutdown_thread_quiesced && g_wow_ready)
 				xa_log("wake: preparation complete; continuing normal power-down\n");
