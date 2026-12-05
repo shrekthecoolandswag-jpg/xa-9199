@@ -111,6 +111,7 @@ struct ldr_entry {
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 #define ORD_XamIsCurrentTitleDash 462
+#define ORD_HalInitiateShutdown 360
 #define ORD_HalReturnToFirmware 40
 #define ORD_HalIsExecutingPowerDownDpc 615
 #define DASHBOARD_SETTLE_MS 1500
@@ -126,6 +127,7 @@ void XaRemoveDevice(void *node);
 long XaCloseDone(struct usbd_transfer *t, long status);
 u32 XaThread(void *context);
 void XaHalReturnToFirmwareHook(u32 routine);
+void XaHalInitiateShutdownHook(void);
 /* HAL detour entry: preserve the kernel's 64-bit nonvolatile register values. */
 __asm__(
 	".text\n"
@@ -265,6 +267,7 @@ static int g_adapter; /* index in adapters[] of the one being taken; set on Usbd
 
 /* 9199 power-off hook. All USB and radio operations remain on the driver thread. */
 static struct detour d_hal_return;
+static struct detour d_hal_initiate;
 static u32 (*pHalIsExecutingPowerDownDpc)(void);
 static volatile u32 g_shutdown_requested;
 static volatile u32 g_shutdown_thread_quiesced;
@@ -1323,6 +1326,7 @@ static void do_unload(void)
 	xa_xinput_shutdown();        /* removes the kernel/XAM hooks after a quiesce */
 	xa_sleep_ms(150);
 	detour_remove(&d_hal_return);
+	detour_remove(&d_hal_initiate);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	if (g_usb.node)              /* re-enumerate the adapter so it isn't left claimed by us */
@@ -1349,6 +1353,7 @@ static void do_release(void)
 	xa_xinput_release();         /* pads unbound in XAM, then the hooks removed */
 	xa_sleep_ms(150);
 	detour_remove(&d_hal_return);
+	detour_remove(&d_hal_initiate);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	g_usb.gone = 1;              /* stop IN re-queue; the next build's reset removes us */
@@ -1882,6 +1887,20 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 
 	((void (*)(u32))d_hal_return.trampoline)(routine);
 }
+/* Observe the early shutdown request independently of the final power-down call.
+ * Diagnostic only: this hook never changes shutdown state or delays the caller. */
+BODY void XaHalInitiateShutdownHookC(void)
+{
+	u64 started = xa_now_ms();
+
+	xa_log("wake: HalInitiateShutdown entered state=%u pid=%04x thread=%08x\n",
+	       g_xa.state, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
+	       (u32)current_kthread());
+	((void (*)(void))d_hal_initiate.trampoline)();
+	xa_log("trace: HalInitiateShutdown returned elapsed=%u ms\n",
+	       (u32)(xa_now_ms() - started));
+}
+
 static void raise_priority(void)
 {
 	u8 *kt = current_kthread();
@@ -2138,6 +2157,21 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdQueueCloseEndpoint, &usbd.queue_close_endpoint) ||
 	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete))
 		goto failed;
+
+	/* Ordinal 360 is HalInitiateShutdown on 9199. Observe it independently so the log
+	 * distinguishes an early shutdown request from the later routine-5 power-down path. */
+	{
+		void *hal_initiate = NULL;
+		XexGetProcedureAddress(krnl, ORD_HalInitiateShutdown, &hal_initiate);
+		if (hal_initiate) {
+			int hook_err = detour_install(&d_hal_initiate, "HalInitiateShutdown",
+						      hal_initiate, (void *)XaHalInitiateShutdownHook);
+			xa_log("wake: HalInitiateShutdown observer %s (address=%08x result=%d)\n",
+			       hook_err ? "not installed" : "installed", (u32)hal_initiate, hook_err);
+		} else {
+			xa_log("wake: HalInitiateShutdown ordinal 360 unavailable\n");
+		}
+	}
 
 	/* Resolve 9199's HalReturnToFirmware and DPC-context query before hooking power-off. */
 	{
