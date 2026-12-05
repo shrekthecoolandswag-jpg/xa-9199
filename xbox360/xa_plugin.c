@@ -1555,32 +1555,14 @@ static void prepare_remote_wake(void)
 	g_wow_ready = 0;
 	xa_log("wake: preparing original 02e6 adapter for Guide wake\n");
 
-	/* Ask each connected controller to power off, then let its disconnect arrive. */
-	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
-		struct xa_client *client = g_dongle.clients[i];
-		struct gip_client *gc = client ? client->priv : NULL;
-
-		if (gc) {
-			err = gip_power_off(gc);
-			if (err)
-				xa_log("wake: GIP power-off for client %u failed: %d\n",
-				       client->wcid, err);
-		}
-	}
+	/* Do not send GIP_PWR_OFF here: that powers the controller down and defeats
+	 * its normal Guide-button wake/reconnect behavior. Let it enter its own idle
+	 * state while the adapter remains in MT7612 wake-on-wireless mode. */
 	err = xa_usb_out_flush(&g_usb);
 	if (err && err != -XA_EIO) {
-		xa_log("wake: controller power-off flush failed: %d\n", err);
+		xa_log("wake: controller traffic flush failed: %d\\n", err);
 		return;
 	}
-
-	for (u32 ms = 0; ms < 1500 && g_dongle.client_count; ms += 10) {
-		drain_rx();
-		xa_dongle_poll(&g_dongle);
-		xa_sleep_ms(10);
-	}
-	if (g_dongle.client_count)
-		xa_log("wake: %d controller(s) remained associated at suspend\n",
-		       g_dongle.client_count);
 
 	/* Match xone: disable pairing before stopping the USB receive transfers. */
 	err = xa_dongle_set_pairing(&g_dongle, false);
