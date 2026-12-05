@@ -663,15 +663,14 @@ static u32 usbd_read_port_status(u32 address)
 }
 
 /* The boot rescan records only ports that were connected but had no
- * Usbd address mapping. On this run, AddDevice for the sole 02e6 adapter
- * followed one unique candidate. Use that recorded port only when it is
+ * Usbd address mapping. On this run, AddDevice for the 02e6 adapter followed one unique candidate. Use that recorded port only when it is
  * unambiguous; never infer a port from the USB address table's opaque values. */
 static int usbd_find_adapter_port(u32 *hub_out, u32 *port_out, u32 *address_out)
 {
 	u32 found = 0, found_hub = 0, found_port = 0;
 	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
 
-	if (g_adapter != 1 || g_xa.adds != 1 ||
+	if (g_adapter != 1 || !g_xa.adds ||
 	    pool < 0xe0000000 ||
 	    pool > 0xffffffff - K_USBD_ROOT_HUB_POOL_SIZE || (pool & 15))
 		return 0;
