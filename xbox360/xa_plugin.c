@@ -1578,7 +1578,7 @@ static void prepare_remote_wake(void)
 	}
 
 	/* Allow controllers to report their power-state transition. */
-	for (u32 ms = 0; ms < 1500 && g_dongle.client_count; ms += 10) {
+	for (u32 ms = 0; ms < 3000 && g_dongle.client_count; ms += 10) {
 		drain_rx();
 		xa_sleep_ms(10);
 	}
@@ -1629,6 +1629,8 @@ static void prepare_remote_wake(void)
 /* Log routine-5 hook entry and the reason it is accepted or rejected. */
 BODY void XaHalReturnToFirmwareHookC(u32 routine)
 {
+	if (routine != 5)
+		xa_log("wake: HalReturnToFirmware(%u) observed (not routine 5)\n", routine);
 	if (routine == 5) {
 		const char *reason = NULL;
 
@@ -1657,7 +1659,7 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 			g_shutdown_requested = 1;
 			BARRIER();
 
-			for (u32 ms = 0; ms < 4000 && !g_shutdown_thread_quiesced; ms++)
+			for (u32 ms = 0; ms < 4500 && !g_shutdown_thread_quiesced; ms++)
 				xa_sleep_ms(1);
 
 			if (g_shutdown_thread_quiesced && g_wow_ready)
