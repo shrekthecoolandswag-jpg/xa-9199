@@ -1287,6 +1287,47 @@ static void rumble_test(struct gip_client *gc, int slot)
 	}
 }
 
+/* Arm the original adapter's USB remote-wake feature. The 02e6 descriptor advertises
+ * bmAttributes bit 5; verify that at runtime rather than assuming every adapter supports it.
+ * A failed wake setup must never prevent ordinary controller operation. */
+static void arm_adapter_remote_wake(struct xa_usb *usb)
+{
+	u8 config[9], status[2];
+	int err;
+
+	if (g_adapter < 0 || adapters[g_adapter].pid != 0x02E6)
+		return;
+
+	err = xa_usb_ctrl(usb, 0x80, 0x06, 0x0200, 0, config, sizeof(config));
+	if (err != (int)sizeof(config) || config[1] != 0x02 ||
+	    !(config[7] & 0x20)) {
+		xa_log("usb: 02e6 remote wake not advertised (descriptor result=%d type=%02x attr=%02x)\n",
+		       err, config[1], config[7]);
+		return;
+	}
+	xa_log("usb: 02e6 advertises remote wake (bmAttributes=%02x)\n", config[7]);
+
+	/* Standard USB SET_FEATURE(DEVICE_REMOTE_WAKEUP), on the device recipient. */
+	err = xa_usb_ctrl(usb, 0x00, 0x03, 0x0001, 0, NULL, 0);
+	if (err) {
+		xa_log("usb: 02e6 remote-wake arm request failed: %d\n", err);
+		return;
+	}
+
+	/* GET_STATUS bit 1 confirms that the device accepted the wake-enable request. */
+	err = xa_usb_ctrl(usb, 0x80, 0x00, 0, 0, status, sizeof(status));
+	if (err != (int)sizeof(status)) {
+		xa_log("usb: 02e6 remote-wake status read failed: %d\n", err);
+		return;
+	}
+	if (status[0] & 0x02)
+		xa_log("usb: 02e6 remote wake armed (device status=%02x%02x)\n",
+		       status[1], status[0]);
+	else
+		xa_log("usb: 02e6 did not retain remote-wake enable (device status=%02x%02x)\n",
+		       status[1], status[0]);
+}
+
 static void run_adapter(const u8 *fw, u32 fw_len)
 {
 	int err;
@@ -1348,6 +1389,9 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		g_xa.state = XA_FAILED;
 		return;
 	}
+
+	/* Arm USB remote wake after firmware/radio initialisation, which can reset device state. */
+	arm_adapter_remote_wake(&g_usb);
 
 	/* The RX ring is intentionally quiet until the radio is ready. */
 	pre_ready_dropped = xa_usb_rx_set_ready(1);
