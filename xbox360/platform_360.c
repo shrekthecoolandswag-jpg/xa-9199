@@ -163,7 +163,7 @@ int xa_usb_queue(struct xa_usb *usb, struct xa_xfer *x, void *buffer, u32 length
 {
 	void *node = usb->node;
 
-	if (!node || usb->gone || usb->broken)
+	if (!node || usb->gone || usb->broken || usb->resetting || usb->reset_pending)
 		return -XA_ENODEV;
 	x->c.t.buffer = buffer;
 	x->c.t.length = length;
@@ -263,7 +263,8 @@ long XaInDoneC(struct usbd_transfer *t, long status)
 
 	/* straight back to Usbd, as xone resubmits its URBs; not after a cancel or once the
 	 * device is going away (Usbd completes everything with an error status then) */
-	if ((u32)status != STATUS_CANCELLED && usb && usb->node && !usb->gone && !usb->broken) {
+	if ((u32)status != STATUS_CANCELLED && usb && usb->node && !usb->gone &&
+	    !usb->broken && !usb->resetting && !usb->reset_pending) {
 		prep_in(x);
 		usbd.queue_async_transfer(usb->node, x);
 	} else {
@@ -276,7 +277,7 @@ long XaInDoneC(struct usbd_transfer *t, long status)
 
 int xa_usb_start_in(struct xa_usb *usb, struct xa_xfer *x, u8 ep, u8 *buf, u32 size)
 {
-	if (!usb->node || usb->gone || usb->broken)
+	if (!usb->node || usb->gone || usb->broken || usb->resetting || usb->reset_pending)
 		return -XA_ENODEV;
 	if (((u32)buf & 0xfff) + size > XA_USB_IN_MAX) {
 		xa_log("usb: IN buffer %08x+%#x spans two transfer descriptors\n", (u32)buf, size);
@@ -390,6 +391,8 @@ int xa_usb_ctrl(struct xa_usb *usb, u8 request_type, u8 request, u16 value,
 #define OUT_BUF 512 /* steady-state packets (GIP acks, rumble, beacons) are small */
 static u8 out_fifo_buf[OUT_FIFO][OUT_BUF] __attribute__((aligned(128)));
 static u16 out_fifo_len[OUT_FIFO];
+static volatile u32 out_fifo_done_seq[OUT_FIFO];
+static volatile long out_fifo_status[OUT_FIFO];
 static volatile u32 out_head, out_tail; /* head: driver thread; tail: Usbd DPC */
 static volatile u32 out_inflight;       /* DPC-owned: a transfer is on the endpoint */
 static struct xa_usb *out_usb;
@@ -403,7 +406,8 @@ static void out_submit_tail(void)
 
 	if (out_inflight || out_head == out_tail)
 		return;
-	if (!out_usb || !out_usb->node || out_usb->gone || out_usb->broken)
+	if (!out_usb || !out_usb->node || out_usb->gone || out_usb->broken ||
+	    out_usb->resetting || out_usb->reset_pending)
 		return;
 	i = out_tail % OUT_FIFO;
 	x = &out_usb->bulk_out;
@@ -421,8 +425,17 @@ static void out_submit_tail(void)
 /* the OUT just completed: drop it from the FIFO and send the next (on Usbd's DPC) */
 static void out_fifo_on_complete(struct usbd_transfer *t)
 {
+	struct xa_xfer *x = (struct xa_xfer *)t;
+	u32 seq, i;
+
 	if (!xa_out_async || !out_usb || t != (struct usbd_transfer *)&out_usb->bulk_out)
 		return;
+	seq = out_tail;
+	i = seq % OUT_FIFO;
+	out_fifo_status[i] = x->status;
+	BARRIER();
+	out_fifo_done_seq[i] = seq;
+	BARRIER();
 	out_tail++;
 	out_inflight = 0;
 	BARRIER();
@@ -438,6 +451,10 @@ static void out_kick(void *arg) /* CALL_RUN on the DPC: start the FIFO if idle *
 void xa_usb_out_async(int on)
 {
 	out_head = out_tail = out_inflight = 0;
+	for (u32 i = 0; i < OUT_FIFO; i++) {
+		out_fifo_done_seq[i] = ~0u;
+		out_fifo_status[i] = 0;
+	}
 	BARRIER();
 	xa_out_async = on;
 }
@@ -449,13 +466,16 @@ int xa_usb_bulk_out(struct xa_usb *usb, u8 ep, const void *data, int len)
 
 	(void)ep; /* the adapter has one OUT endpoint in use, opened at AddDevice */
 
+	if (usb->gone || usb->broken || usb->resetting || usb->reset_pending)
+		return -XA_ENODEV;
+
 	if (xa_out_async) {
 		u32 i;
 
 		if (len > OUT_BUF)
 			return -XA_EINVAL;
 		if (out_head - out_tail >= OUT_FIFO)
-			return 0; /* FIFO full (32 deep): only happens under extreme overload */
+			return -XA_ENOSPC;
 		i = out_head % OUT_FIFO;
 		memcpy(out_fifo_buf[i], data, len);
 		out_fifo_len[i] = (u16)len;
@@ -473,6 +493,98 @@ int xa_usb_bulk_out(struct xa_usb *usb, u8 ep, const void *data, int len)
 	err = xa_usb_queue(usb, x, out_bounce, len);
 	if (!err)
 		err = wait_done(usb, x);
+	return err;
+}
+
+int xa_usb_out_flush(struct xa_usb *usb)
+{
+	u32 first, target;
+	u64 until;
+
+	if (!xa_out_async)
+		return 0;
+	if (!usb || usb->gone || usb->broken || usb->resetting || usb->reset_pending)
+		return -XA_ENODEV;
+
+	first = out_tail;
+	target = out_head;
+	if (first == target)
+		return 0;
+	until = xa_now_ms() + 10000;
+	while (out_tail != target) {
+		if (usb->gone || usb->broken)
+			return -XA_ENODEV;
+		if (xa_now_ms() >= until)
+			return -XA_ETIMEDOUT;
+		xa_sleep_ms(1);
+	}
+	BARRIER();
+	for (u32 seq = first; seq != target; seq++) {
+		u32 i = seq % OUT_FIFO;
+
+		if (out_fifo_done_seq[i] != seq || out_fifo_status[i] < 0)
+			return -XA_EIO;
+	}
+	return 0;
+}
+
+static int cancel_for_reset(struct xa_usb *usb, struct xa_xfer *x, void *node)
+{
+	u64 until;
+
+	if (!x->ep || x->done)
+		return 0;
+	post(CALL_CANCEL, usb, node, x);
+	until = xa_now_ms() + XA_CANCEL_TIMEOUT_MS;
+	while (!x->done) {
+		if (usb->gone)
+			return -XA_ENODEV;
+		if (xa_now_ms() >= until)
+			return -XA_ETIMEDOUT;
+		xa_sleep_ms(1);
+	}
+	BARRIER();
+	return 0;
+}
+
+int xa_usb_reset(struct xa_usb *usb)
+{
+	struct xa_xfer *in[XA_XFER_IN_COUNT * 2];
+	void *node;
+	int err;
+
+	if (!usb || !usb->node || usb->gone || usb->broken || usb->resetting ||
+	    usb->reset_pending)
+		return -XA_ENODEV;
+	node = usb->node;
+	err = xa_usb_out_flush(usb);
+	if (err && err != -XA_EIO)
+		return err;
+
+	usb->resetting = 1;
+	BARRIER();
+	for (int i = 0; i < XA_XFER_IN_COUNT; i++) {
+		in[i] = &usb->in_cmd[i];
+		in[XA_XFER_IN_COUNT + i] = &usb->in_wlan[i];
+	}
+	for (int i = 0; i < XA_XFER_IN_COUNT * 2; i++) {
+		err = cancel_for_reset(usb, in[i], node);
+		if (err) {
+			usb->resetting = 0;
+			usb->broken = 1;
+			xa_log("usb: could not quiesce IN transfer for adapter reset: %d\n", err);
+			return err;
+		}
+	}
+	usb->reset_pending = 1;
+	BARRIER();
+	err = xa_usbd_reset(usb, node);
+	if (err) {
+		usb->reset_pending = 0;
+		usb->resetting = 0;
+		usb->broken = 1;
+		xa_log("usb: adapter re-enumeration request failed: %d\n", err);
+	}
 	return err;
 }
 

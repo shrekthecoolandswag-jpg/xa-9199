@@ -333,6 +333,61 @@ static int write_burst(struct xa_mt *mt, u32 idx, const void *data, int len)
 	return xa_mt_send_command(mt, msg, MT_CMD_BURST_WRITE);
 }
 
+/* The Microsoft firmware can silently ignore the WCID address burst write on
+ * some original 02e6 adapters. Xbox steady-state OUT is asynchronous, so drain
+ * it before reading the hardware registers back. */
+static int write_client_addr(struct xa_mt *mt, u8 wcid, const u8 *addr,
+			     bool *addr_ignored)
+{
+	u8 current[8];
+	int err;
+
+	if (addr_ignored)
+		*addr_ignored = false;
+
+	for (int attempt = 1; attempt <= 3; attempt++) {
+		err = write_burst(mt, MT_WCID_ADDR(wcid), addr, ETH_ALEN);
+		if (err == -XA_ENOSPC) {
+			int flush_err = xa_usb_out_flush(mt->usb);
+
+			if (flush_err && flush_err != -XA_EIO)
+				return flush_err;
+			err = write_burst(mt, MT_WCID_ADDR(wcid), addr, ETH_ALEN);
+		}
+		if (err)
+			return err;
+
+		err = xa_usb_out_flush(mt->usb);
+		if (err && err != -XA_EIO)
+			return err;
+
+		for (int retry = 0; retry < 5; retry++) {
+			u32 low, high;
+
+			err = read_register(mt, MT_WCID_ADDR(wcid), &low);
+			if (err)
+				return err;
+			err = read_register(mt, MT_WCID_ADDR(wcid) + 4, &high);
+			if (err)
+				return err;
+			put_le32(current, low);
+			put_le32(current + 4, high);
+			if (!memcmp(current, addr, ETH_ALEN)) {
+				if (attempt > 1)
+					xa_log("mt76: WCID %u address landed on write %d\n", wcid,
+					       attempt);
+				return 0;
+			}
+			xa_sleep_ms(3);
+		}
+	}
+
+	xa_log("mt76: firmware ignored WCID %u address after 3 writes\n", wcid);
+	if (addr_ignored)
+		*addr_ignored = true;
+	return -XA_EIO;
+}
+
 int xa_mt_set_led_mode(struct xa_mt *mt, enum xa_mt_led_mode mode)
 {
 	u32 v = mode;
@@ -952,12 +1007,12 @@ int xa_mt_send_assoc_response(struct xa_mt *mt, const u8 *addr)
 	return send_wlan(mt, msg);
 }
 
-int xa_mt_associate_client(struct xa_mt *mt, u8 wcid, const u8 *addr)
+int xa_mt_associate_client(struct xa_mt *mt, u8 wcid, const u8 *addr, bool *addr_ignored)
 {
 	u8 data[] = { wcid - 1, 0x00, 0x00, 0x00, 0x40, 0x1f, 0x00, 0x00 };
 	int err;
 
-	err = write_burst(mt, MT_WCID_ADDR(wcid), addr, ETH_ALEN);
+	err = write_client_addr(mt, wcid, addr, addr_ignored);
 	if (!err)
 		err = send_ms_command(mt, XA_MT_ADD_CLIENT, data, sizeof(data));
 	if (err)

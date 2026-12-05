@@ -29,14 +29,9 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 	if (err)
 		return err;
 
-	err = set_led(dongle, enable ? XA_MT_LED_BLINK :
-			      dongle->client_count ? XA_MT_LED_ON : XA_MT_LED_OFF);
-	if (err)
-		return err;
-
-	xa_log("dongle: pairing %s\n", enable ? "on" : "off");
+	/* The beacon/filter state is now changed; LED failure must not desynchronise
+	 * the software pairing state from the adapter. */
 	dongle->pairing = enable;
-
 	if (enable) {
 		u64 now = xa_now_ms();
 
@@ -49,6 +44,11 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 				dongle->scan_idx = i;
 	}
 
+	err = set_led(dongle, enable ? XA_MT_LED_BLINK :
+		      dongle->client_count ? XA_MT_LED_ON : XA_MT_LED_OFF);
+	if (err)
+		xa_log("dongle: LED update failed: %d\n", err);
+	xa_log("dongle: pairing %s\n", enable ? "on" : "off");
 	return 0;
 }
 
@@ -72,6 +72,8 @@ static void pairing_scan(struct xa_dongle *dongle, u64 now)
 	dongle->last_wlan_rx = now;
 }
 
+static int remove_client(struct xa_dongle *dongle, u8 wcid);
+
 void xa_dongle_poll(struct xa_dongle *dongle)
 {
 	u64 now = xa_now_ms();
@@ -91,6 +93,32 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 		dongle->next_rx_check = now + 2000;
 	}
 
+	/* A failed first GIP packet must not occupy a WCID forever. */
+	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+		struct xa_client *client = dongle->clients[i];
+
+		if (!client || client->gip_started ||
+		    now < client->associated_at + XA_DONGLE_HANDSHAKE_TIMEOUT_MS)
+			continue;
+
+		xa_log("dongle: client %d never started GIP within %u ms; dropping it\n",
+		       client->wcid, XA_DONGLE_HANDSHAKE_TIMEOUT_MS);
+		remove_client(dongle, client->wcid);
+		dongle->last_wlan_rx = now;
+		if (!dongle->client_count) {
+			if (!dongle->pairing) {
+				xa_log("dongle: reopening pairing after stalled-client cleanup\n");
+				if (xa_dongle_set_pairing(dongle, true))
+					xa_log("dongle: could not reopen pairing after cleanup\n");
+			} else {
+				/* The handshake timeout can coincide with the original 60 s window. */
+				dongle->pairing_until = now + XA_DONGLE_PAIRING_TIMEOUT_MS;
+				dongle->next_scan = now + XA_DONGLE_PAIR_SCAN_INTERVAL_MS;
+				xa_log("dongle: extending pairing scan after stalled-client cleanup\n");
+			}
+		}
+	}
+
 	if (!dongle->pairing)
 		return;
 
@@ -102,8 +130,6 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 	if (now >= dongle->next_scan && !dongle->no_scan)
 		pairing_scan(dongle, now);
 }
-
-static int remove_client(struct xa_dongle *dongle, u8 wcid);
 
 void xa_dongle_stop(struct xa_dongle *dongle)
 {
@@ -129,15 +155,49 @@ int xa_dongle_start(struct xa_dongle *dongle)
 	if (err)
 		return err;
 
-	/* the radio comes up with pairing off, which keeps paired controllers out */
+	/* Enable the permissive RX filter required for already-paired controllers to reconnect. */
 	return xa_dongle_set_pairing(dongle, true);
 }
 
 /* ---- clients ---------------------------------------------------------------------- */
 
+/* The original 02e6 firmware can silently ignore a WCID address burst write.
+ * Reset only when no client is carrying live traffic, and at most once/minute. */
+static u64 last_adapter_reset;
+
+static int reset_after_wcid_failure(struct xa_dongle *dongle)
+{
+	u64 now = xa_now_ms();
+	int err;
+
+	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+		struct xa_client *client = dongle->clients[i];
+
+		if (client && client->active) {
+			xa_log("dongle: not resetting after WCID failure; client %d is active\n",
+			       client->wcid);
+			return 0;
+		}
+	}
+	if (last_adapter_reset && now < last_adapter_reset + XA_DONGLE_RESET_INTERVAL_MS) {
+		xa_log("dongle: WCID reset rate limit still active\n");
+		return 0;
+	}
+
+	xa_log("dongle: firmware ignored WCID address; resetting adapter USB session\n");
+	err = xa_usb_reset(dongle->mt.usb);
+	if (err) {
+		xa_log("dongle: adapter reset request failed: %d\n", err);
+		return err;
+	}
+	last_adapter_reset = now ? now : 1;
+	return 1;
+}
+
 static int add_client(struct xa_dongle *dongle, const u8 *addr)
 {
 	struct xa_client *client;
+	bool addr_ignored = false;
 	int i, err;
 
 	/* a controller that already has a slot asks again */
@@ -171,11 +231,18 @@ static int add_client(struct xa_dongle *dongle, const u8 *addr)
 		return -XA_ENOMEM;
 	client->dongle = dongle;
 	client->wcid = i + 1;
+	client->associated_at = xa_now_ms();
 	memcpy(client->address, addr, ETH_ALEN);
 
-	err = xa_mt_associate_client(&dongle->mt, client->wcid, addr);
-	if (!err && !dongle->pairing)
-		err = set_led(dongle, XA_MT_LED_ON);
+	err = xa_mt_associate_client(&dongle->mt, client->wcid, addr, &addr_ignored);
+	if (addr_ignored)
+		reset_after_wcid_failure(dongle);
+	if (!err && !dongle->pairing) {
+		int led_err = set_led(dongle, XA_MT_LED_ON);
+
+		if (led_err)
+			xa_log("dongle: LED update failed after association: %d\n", led_err);
+	}
 	if (err) {
 		free(client);
 		return err;

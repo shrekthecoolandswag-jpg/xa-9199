@@ -43,6 +43,19 @@ int xa_usb_bulk_out(struct xa_usb *usb, u8 ep, const void *data, int len)
 	return done == len ? 0 : -XA_EIO;
 }
 
+int xa_usb_out_flush(struct xa_usb *usb)
+{
+	(void)usb; /* libusb bulk OUT is synchronous */
+	return 0;
+}
+
+int xa_usb_reset(struct xa_usb *usb)
+{
+	(void)usb;
+	/* The Linux exerciser has no stop/restart path for its async IN transfers. */
+	return -XA_ENODEV;
+}
+
 int xa_random(void *buf, int len)
 {
 	return getrandom(buf, len, 0) == len ? 0 : -XA_EIO;

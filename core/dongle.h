@@ -10,6 +10,8 @@
 #define XA_DONGLE_MAX_CLIENTS 16
 #define XA_DONGLE_PAIRING_TIMEOUT_MS 60000
 #define XA_DONGLE_PAIR_SCAN_INTERVAL_MS 2000
+#define XA_DONGLE_HANDSHAKE_TIMEOUT_MS 30000
+#define XA_DONGLE_RESET_INTERVAL_MS 60000
 
 /* IN endpoints and the buffer size each needs */
 #define XA_DONGLE_LEN_CMD_PKT 0x0654
@@ -28,6 +30,8 @@ struct xa_client {
 	u8 address[ETH_ALEN];
 	bool encryption_enabled;
 	bool active; /* has sent data since it associated */
+	u64 associated_at;
+	bool gip_started;
 	void *priv;  /* owned by the protocol layer */
 };
 

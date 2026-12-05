@@ -853,6 +853,8 @@ void gip_rx(struct gip_client *gc, const u8 *data, int len)
 		/* client 0 is the controller itself; others are attachments (headset, chatpad) */
 		if (!(hdr.options & GIP_HDR_CLIENT_ID)) {
 			err = process_pkt(gc, &hdr, data + hdr_len);
+			if (!err)
+				gc->xc->gip_started = true;
 			if (err && xa_debug)
 				xa_log("gip: client %d command %02x failed: %d\n", gc->xc->wcid,
 				       hdr.command, err);

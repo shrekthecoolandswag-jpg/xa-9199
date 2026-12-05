@@ -286,6 +286,8 @@ BODY void XaAddDeviceC(void *node)
 
 	u->gone = 0;
 	u->broken = 0;
+	u->resetting = 0;
+	u->generation++;
 	BARRIER();
 	u->node = node;
 	/* with no firmware at all the adapter stays unused: keep that the state xa.py shows */
@@ -1179,7 +1181,7 @@ static void service_commands(void)
 		g_xa.cmd_reset_node = 0;
 		xa_log("xa: re-enumerating device %08x\n", node);
 		if ((void *)node == g_usb.node)
-			xa_usbd_reset(&g_usb, (void *)node);
+			xa_usb_reset(&g_usb);
 		else
 			xa_usbd_reset(NULL, (void *)node);
 	}
@@ -1289,6 +1291,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 {
 	int err;
 
+	g_usb.reset_pending = 0;
+	BARRIER();
 	memset(&g_dongle, 0, sizeof(g_dongle));
 	g_dongle.ops = &dongle_ops;
 	g_dongle.mt.usb = &g_usb;
@@ -1346,7 +1350,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	xa_xinput_notify(XA_NOTIFY_READY);
 	xa_usb_out_async(1); /* steady state: never block the loop on an OUT */
 
-	while (!g_usb.gone && !g_usb.broken && !g_release) {
+	while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
+	       !g_usb.reset_pending && !g_release) {
 		drain_rx();
 		xa_dongle_poll(&g_dongle);
 		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
@@ -1506,6 +1511,7 @@ BODY u32 XaThreadC(void *context)
 
 	for (;;) {
 		void *node;
+		u32 generation;
 		int a;
 
 		while (!g_usb.node || g_usb.gone) {
@@ -1514,6 +1520,7 @@ BODY u32 XaThreadC(void *context)
 			wait_ms(10);
 		}
 		node = g_usb.node;
+		generation = g_usb.generation;
 		a = g_adapter;
 		xa_log("xa: adapter %08x (%04x)\n", (u32)node, adapters[a].pid);
 		if (!g_fw[a].data)
@@ -1530,11 +1537,12 @@ BODY u32 XaThreadC(void *context)
 		/* gone, or unusable until it is re-plugged: drop clients, wait for removal
 		 * (not after the firmware upload: the chip is resetting itself). Compare
 		 * nodes: after a re-enumeration the new device may already be added. */
-		if (g_xa.state != XA_REENUMERATING && g_xa.state != XA_NO_FIRMWARE)
+		if (g_xa.state != XA_REENUMERATING && g_xa.state != XA_NO_FIRMWARE &&
+		    !g_usb.reset_pending)
 			xa_dongle_stop(&g_dongle);
 		if (g_release)
 			do_release();
-		while (g_usb.node == node && !g_usb.gone)
+		while (g_usb.generation == generation && g_usb.node == node && !g_usb.gone)
 			wait_ms(10);
 		if (g_xa.state != XA_REENUMERATING)
 			xa_log("xa: adapter removed\n");

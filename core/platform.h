@@ -19,6 +19,10 @@ int xa_usb_ctrl(struct xa_usb *usb, u8 request_type, u8 request, u16 value,
 
 /* bulk OUT, waits for completion; returns 0 or a negative error */
 int xa_usb_bulk_out(struct xa_usb *usb, u8 ep, const void *data, int len);
+/* wait for every queued asynchronous OUT to complete; 0 or a negative error */
+int xa_usb_out_flush(struct xa_usb *usb);
+/* safely reset/re-enumerate the device; negative when unsupported or unsafe */
+int xa_usb_reset(struct xa_usb *usb);
 
 /* cryptographically secure random bytes; returns 0 or a negative error */
 int xa_random(void *buf, int len);

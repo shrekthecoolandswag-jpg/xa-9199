@@ -29,6 +29,9 @@ struct xa_usb {
 	void *volatile node;  /* the adapter's device node, 0 = none */
 	volatile int gone;    /* set when the kernel removes the device */
 	volatile int broken;  /* a transfer timed out: its block may still be queued */
+	volatile int resetting; /* stopping IN requeue while a device reset is prepared */
+	volatile int reset_pending; /* persist until the new device session is initialized */
+	volatile u32 generation; /* increments for each AddDevice, even if the node address repeats */
 
 	struct xa_xfer ctrl;      /* default endpoint */
 	struct xa_xfer bulk_out;  /* XA_MT_EP_OUT */
