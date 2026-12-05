@@ -662,72 +662,59 @@ static u32 usbd_read_port_status(u32 address)
 	return value;
 }
 
-/* The retail 9199 address table maps a USB address to the device-node pointer
- * passed to AddDevice. Match that pointer against the direct root-port records
- * before touching PORTSC; never guess a physical port from a hub number. */
+/* The boot rescan records only ports that were connected but had no
+ * Usbd address mapping. On this run, AddDevice for the sole 02e6 adapter
+ * followed one unique candidate. Use that recorded port only when it is
+ * unambiguous; never infer a port from the USB address table's opaque values. */
 static int usbd_find_adapter_port(u32 *hub_out, u32 *port_out, u32 *address_out)
 {
+	u32 found = 0, found_hub = 0, found_port = 0;
 	u32 pool = *(volatile u32 *)K_USBD_ROOT_HUB_POOL;
-	u32 found = 0;
 
-	if (pool < 0xe0000000 ||
+	if (g_adapter != 1 || g_xa.adds != 1 ||
+	    pool < 0xe0000000 ||
 	    pool > 0xffffffff - K_USBD_ROOT_HUB_POOL_SIZE || (pool & 15))
 		return 0;
 
 	for (u32 c = 0; c < 4; c++) {
-		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + c * 4);
-		u32 base, root, port_count, port_registers, root_index;
-		u32 index, seen = 0;
+		u32 mask = g_boot_rescan_attempted[c];
 
-		if (hub != pool + usbd_hub_context_offsets[c] ||
-		    *(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76))
-			continue;
-		base = *(volatile u32 *)(hub + 64);
-		root = *(volatile u32 *)(hub + 72);
-		port_count = *(volatile u8 *)(hub + 104);
-		port_registers = *(volatile u32 *)(hub + 112);
-		if (base != pool + usbd_hub_record_offsets[c] ||
-		    *(volatile u32 *)(hub + 68) != pool + usbd_hub_free_head_offsets[c] ||
-		    *(volatile u32 *)(hub + 116) != pool + usbd_hub_controller_offsets[c] ||
-		    *(volatile u8 *)(hub + 106) != c ||
-		    port_count != usbd_hub_port_counts[c] ||
-		    port_registers < usbd_hub_mmio_bases[c] ||
-		    port_registers >= usbd_hub_mmio_bases[c] + 0x100 ||
-		    (port_registers & 3) ||
-		    !usbd_record_index(root, base, &root_index) ||
-		    ((*(volatile u8 *)(root + 8)) & 3) != c)
-			continue;
-
-		index = *(volatile u8 *)(root + 14);
-		while (index != 0xff) {
-			u32 record, port, address, device;
-			u8 flags;
-
-			if (index >= K_USBD_RECORD_COUNT ||
-			    seen++ >= K_USBD_RECORD_COUNT)
-				break;
-			record = base + index * K_USBD_RECORD_SIZE;
-			flags = *(volatile u8 *)(record + 8);
-			if ((flags & 0x80) || (flags & 3) != c)
-				break;
-			port = (flags >> 2) & 7;
-			address = *(volatile u8 *)(record + 10);
-			if (port >= port_count || address >= K_USBD_ADDRESS_COUNT)
-				break;
-			device = *(volatile u32 *)(K_USBD_ADDRESS_TABLE + address * 4);
-			if (device == (u32)g_usb.node) {
-				if (found)
-					return 0;
-				*hub_out = c;
-				*port_out = port;
-				*address_out = port_registers +
-					(usbd_hub_port_reg_indices[c] + port) * 4;
-				found = 1;
-			}
-			index = *(volatile u8 *)(record + 15);
+		for (u32 port = 0; port < usbd_hub_port_counts[c]; port++) {
+			if (!(mask & (1u << port)))
+				continue;
+			if (found)
+				return 0;
+			found = 1;
+			found_hub = c;
+			found_port = port;
 		}
 	}
-	return found ? 1 : 0;
+	if (!found)
+		return 0;
+
+	{
+		u32 hub = *(volatile u32 *)(K_USBD_ROOT_HUB_TABLE + found_hub * 4);
+		u32 port_registers;
+
+		if (hub != pool + usbd_hub_context_offsets[found_hub] ||
+		    *(volatile u32 *)(hub + 48) || *(volatile u32 *)(hub + 76) ||
+		    *(volatile u32 *)(hub + 64) != pool + usbd_hub_record_offsets[found_hub] ||
+		    *(volatile u32 *)(hub + 68) != pool + usbd_hub_free_head_offsets[found_hub] ||
+		    *(volatile u32 *)(hub + 116) != pool + usbd_hub_controller_offsets[found_hub] ||
+		    *(volatile u8 *)(hub + 106) != found_hub ||
+		    *(volatile u8 *)(hub + 104) != usbd_hub_port_counts[found_hub])
+			return 0;
+		port_registers = *(volatile u32 *)(hub + 112);
+		if (port_registers < usbd_hub_mmio_bases[found_hub] ||
+		    port_registers >= usbd_hub_mmio_bases[found_hub] + 0x100 ||
+		    (port_registers & 3))
+			return 0;
+		*hub_out = found_hub;
+		*port_out = found_port;
+		*address_out = port_registers +
+			(usbd_hub_port_reg_indices[found_hub] + found_port) * 4;
+	}
+	return 1;
 }
 
 /* EHCI PORTSC is little-endian on the Xenon MMIO window. */
