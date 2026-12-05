@@ -920,6 +920,64 @@ static int clear_key_tables(struct xa_mt *mt)
 }
 
 
+/* A warm Xbox reboot can leave the adapter's WCID address table populated even
+ * though this driver starts with an empty software client list. Remove only slots
+ * that still contain a controller address, then verify the 02e6 firmware accepted
+ * the clear (it can occasionally ignore WCID address burst writes).
+ */
+static int clear_stale_clients(struct xa_mt *mt)
+{
+	static const u8 zero[ETH_ALEN] = { 0 };
+	int err;
+
+	for (u8 wcid = 1; wcid < XA_MT_NUM_WCID; wcid++) {
+		u32 low, high;
+		u8 addr[8];
+
+		err = read_register(mt, MT_WCID_ADDR(wcid), &low);
+		if (err)
+			return err;
+		err = read_register(mt, MT_WCID_ADDR(wcid) + 4, &high);
+		if (err)
+			return err;
+		put_le32(addr, low);
+		put_le32(addr + 4, high);
+
+		if (!memcmp(addr, zero, ETH_ALEN))
+			continue;
+
+		xa_log("mt76: stale WCID %u address %02x:%02x:%02x:%02x:%02x:%02x; clearing\\n",
+		       wcid, addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+
+		for (int attempt = 0; attempt < 3; attempt++) {
+			err = xa_mt_remove_client(mt, wcid);
+			if (err)
+				return err;
+
+			err = read_register(mt, MT_WCID_ADDR(wcid), &low);
+			if (err)
+				return err;
+			err = read_register(mt, MT_WCID_ADDR(wcid) + 4, &high);
+			if (err)
+				return err;
+			put_le32(addr, low);
+			put_le32(addr + 4, high);
+
+			if (!memcmp(addr, zero, ETH_ALEN))
+				break;
+			xa_sleep_ms(5);
+		}
+
+		if (memcmp(addr, zero, ETH_ALEN)) {
+			xa_log("mt76: stale WCID %u address did not clear\\n", wcid);
+			return -XA_EIO;
+		}
+		xa_log("mt76: stale WCID %u cleared\\n", wcid);
+	}
+
+	return 0;
+}
+
 int xa_mt_init_radio(struct xa_mt *mt)
 {
 	u8 id[4];
@@ -962,6 +1020,11 @@ int xa_mt_init_radio(struct xa_mt *mt)
 
 	/* mandatory delay after a channel change */
 	xa_sleep_ms(1000);
+
+	/* Drop controller registrations left in MT76 SRAM by the previous Xbox boot. */
+	err = clear_stale_clients(mt);
+	if (err)
+		return err;
 
 	/* normal traffic routing (a previous wake-on-wireless setup may persist) */
 	err = set_wow_traffic(mt, XA_MT_WOW_TO_FIRMWARE);
