@@ -968,7 +968,7 @@ static int clear_stale_clients(struct xa_mt *mt)
 		if (!memcmp(addr, zero, ETH_ALEN))
 			continue;
 
-		xa_log("mt76: stale WCID %u address %02x:%02x:%02x:%02x:%02x:%02x; clearing\\n",
+		xa_log("mt76: stale WCID %u address %02x:%02x:%02x:%02x:%02x:%02x; clearing\n",
 		       wcid, addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
 
 		for (int attempt = 0; attempt < 3; attempt++) {
@@ -991,10 +991,10 @@ static int clear_stale_clients(struct xa_mt *mt)
 		}
 
 		if (memcmp(addr, zero, ETH_ALEN)) {
-			xa_log("mt76: stale WCID %u address did not clear\\n", wcid);
+			xa_log("mt76: stale WCID %u address did not clear\n", wcid);
 			return -XA_EIO;
 		}
-		xa_log("mt76: stale WCID %u cleared\\n", wcid);
+		xa_log("mt76: stale WCID %u cleared\n", wcid);
 	}
 
 	return 0;
@@ -1002,7 +1002,7 @@ static int clear_stale_clients(struct xa_mt *mt)
 
 static int mt_trace_result(const char *stage, u64 started, int err)
 {
-	xa_log("trace: radio %s END elapsed=%u ms result=%d\\n",
+	xa_log("trace: radio %s END elapsed=%u ms result=%d\n",
 	       stage, (u32)(xa_now_ms() - started), err);
 	return err;
 }
@@ -1013,13 +1013,13 @@ int xa_mt_init_radio(struct xa_mt *mt)
 	int err;
 	u64 started = xa_now_ms(), stage;
 
-	xa_log("trace: radio init ENTER\\n");
+	xa_log("trace: radio init ENTER\n");
 	stage = xa_now_ms();
 	err = read_efuse(mt, MT_EE_CHIP_ID, id, sizeof(id));
-	xa_log("trace: radio chip-id read elapsed=%u result=%d\\n",
+	xa_log("trace: radio chip-id read elapsed=%u result=%d\n",
 	       (u32)(xa_now_ms() - stage), err);
 	if (!err)
-		xa_log("mt76: chip id %04x\\n", (id[1] << 8) | id[2]);
+		xa_log("mt76: chip id %04x\n", (id[1] << 8) | id[2]);
 
 	stage = xa_now_ms();
 	err = select_function(mt, MT_Q_SELECT, 1);
@@ -1033,7 +1033,7 @@ int xa_mt_init_radio(struct xa_mt *mt)
 
 	stage = xa_now_ms();
 	init_registers(mt);
-	xa_log("trace: radio init-registers END elapsed=%u ms\\n",
+	xa_log("trace: radio init-registers END elapsed=%u ms\n",
 	       (u32)(xa_now_ms() - stage));
 
 	stage = xa_now_ms();
@@ -1058,7 +1058,7 @@ int xa_mt_init_radio(struct xa_mt *mt)
 	/* mandatory delay after a channel change */
 	stage = xa_now_ms();
 	xa_sleep_ms(1000);
-	xa_log("trace: radio channel-settle delay END elapsed=%u ms\\n",
+	xa_log("trace: radio channel-settle delay END elapsed=%u ms\n",
 	       (u32)(xa_now_ms() - stage));
 
 	/* Drop controller registrations left in MT76 SRAM by the previous Xbox boot. */
@@ -1077,7 +1077,7 @@ int xa_mt_init_radio(struct xa_mt *mt)
 	err = xa_mt_set_pairing(mt, false);
 	if (mt_trace_result("pairing-off", stage, err)) return err;
 
-	xa_log("trace: radio init EXIT total=%u ms result=0\\n",
+	xa_log("trace: radio init EXIT total=%u ms result=0\n",
 	       (u32)(xa_now_ms() - started));
 	return 0;
 }
