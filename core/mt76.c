@@ -1050,7 +1050,7 @@ int xa_mt_suspend_radio(struct xa_mt *mt)
 {
 	int err;
 
-	xa_mt_write(mt, MT_BEACON_TIME_CFG, 0);
+	/* Match upstream xone: stop the MAC before enabling MT7612 wake-on-wireless. */
 	xa_mt_write(mt, MT_MAC_SYS_CTRL, 0);
 
 	err = set_wow_enable(mt, true);

@@ -19,6 +19,7 @@
 #include "../core/gip.h"
 #include "../core/platform.h"
 #include "platform_360.h"
+#include "detour.h"
 #include "xinput_360.h"
 #include "xa_stage.h"
 
@@ -110,7 +111,8 @@ struct ldr_entry {
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 #define ORD_XamIsCurrentTitleDash 462
-#define ORD_HalRegisterShutdownNotification 47
+#define ORD_HalReturnToFirmware 40
+#define ORD_HalIsExecutingPowerDownDpc 615
 #define DASHBOARD_SETTLE_MS 1500
 
 /* after the firmware starts, how long the 360 gets to notice the chip re-enumerating */
@@ -123,6 +125,58 @@ void XaAddDevice(void *node);
 void XaRemoveDevice(void *node);
 long XaCloseDone(struct usbd_transfer *t, long status);
 u32 XaThread(void *context);
+void XaHalReturnToFirmwareHook(u32 routine);
+/* HAL detour entry: preserve the kernel's 64-bit nonvolatile register values. */
+__asm__(
+	".text\n"
+	".globl XaHalReturnToFirmwareHook\n"
+	".p2align 2\n"
+	"XaHalReturnToFirmwareHook:\n"
+	"mflr 0\n"
+	"stwu 1, -176(1)\n"
+	"stw 0, 168(1)\n"
+	"std 14, 16(1)\n"
+	"std 15, 24(1)\n"
+	"std 16, 32(1)\n"
+	"std 17, 40(1)\n"
+	"std 18, 48(1)\n"
+	"std 19, 56(1)\n"
+	"std 20, 64(1)\n"
+	"std 21, 72(1)\n"
+	"std 22, 80(1)\n"
+	"std 23, 88(1)\n"
+	"std 24, 96(1)\n"
+	"std 25, 104(1)\n"
+	"std 26, 112(1)\n"
+	"std 27, 120(1)\n"
+	"std 28, 128(1)\n"
+	"std 29, 136(1)\n"
+	"std 30, 144(1)\n"
+	"std 31, 152(1)\n"
+	"bl XaHalReturnToFirmwareHookC\n"
+	"ld 14, 16(1)\n"
+	"ld 15, 24(1)\n"
+	"ld 16, 32(1)\n"
+	"ld 17, 40(1)\n"
+	"ld 18, 48(1)\n"
+	"ld 19, 56(1)\n"
+	"ld 20, 64(1)\n"
+	"ld 21, 72(1)\n"
+	"ld 22, 80(1)\n"
+	"ld 23, 88(1)\n"
+	"ld 24, 96(1)\n"
+	"ld 25, 104(1)\n"
+	"ld 26, 112(1)\n"
+	"ld 27, 120(1)\n"
+	"ld 28, 128(1)\n"
+	"ld 29, 136(1)\n"
+	"ld 30, 144(1)\n"
+	"ld 31, 152(1)\n"
+	"lwz 0, 168(1)\n"
+	"mtlr 0\n"
+	"addi 1, 1, 176\n"
+	"blr\n"
+);
 /* a kernel call with nine arguments, the ninth placed where the 360 ABI reads it */
 long xa_kcall9(const u32 args[9], void *fn);
 
@@ -209,23 +263,15 @@ static void *g_removing; /* the node whose removal is in progress */
 static struct xa_dongle g_dongle;
 static int g_adapter; /* index in adapters[] of the one being taken; set on Usbd's DPC */
 
-/* Retail Xbox 360 HAL shutdown registration ABI: callback, priority, LIST_ENTRY. */
-struct xa_list_entry {
-	struct xa_list_entry *flink, *blink;
-};
-struct xa_shutdown_registration {
-	void (NTAPI *notification_routine)(struct xa_shutdown_registration *);
-	s32 priority;
-	struct xa_list_entry list_entry;
-};
-static void (NTAPI *pHalRegisterShutdownNotification)(struct xa_shutdown_registration *, u8);
-static struct xa_shutdown_registration g_shutdown_registration;
-static volatile u32 g_shutdown_registered;
+/* 9199 power-off hook. All USB and radio operations remain on the driver thread. */
+static struct detour d_hal_return;
+static u32 (*pHalIsExecutingPowerDownDpc)(void);
 static volatile u32 g_shutdown_requested;
 static volatile u32 g_shutdown_thread_quiesced;
 static volatile u32 g_remote_wake_armed;
+static volatile u32 g_wow_ready;
 static u8 *g_driver_kthread;
-static void unregister_shutdown_notification(void);
+static void prepare_remote_wake(void);
 static struct {
 	u8 *data;
 	u32 len;
@@ -1142,12 +1188,13 @@ static void unlink_driver(void *arg)
  * unlink the class driver, release the adapter, then unload. */
 static void do_unload(void)
 {
-	unregister_shutdown_notification();
 	xa_log("xa: unloading\n");
 	xa_usb_out_async(0);
 	g_usb.gone = 1; /* stop IN re-queue; in-flight transfers finish with done */
 	BARRIER();
 	xa_xinput_shutdown();        /* removes the kernel/XAM hooks after a quiesce */
+	xa_sleep_ms(150);
+	detour_remove(&d_hal_return);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	if (g_usb.node)              /* re-enumerate the adapter so it isn't left claimed by us */
@@ -1170,9 +1217,10 @@ static volatile int g_release; /* cmd_release seen: the main loop hands over */
  * driver thread at the top of its loop, after the radio is stopped; never returns. */
 static void do_release(void)
 {
-	unregister_shutdown_notification();
 	xa_log("xa: releasing the adapter (node %08x) to the next build\n", (u32)g_usb.node);
 	xa_xinput_release();         /* pads unbound in XAM, then the hooks removed */
+	xa_sleep_ms(150);
+	detour_remove(&d_hal_return);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	g_usb.gone = 1;              /* stop IN re-queue; the next build's reset removes us */
@@ -1445,8 +1493,13 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	xa_usb_out_async(1); /* steady state: never block the loop on an OUT */
 
 	while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
-	       !g_usb.suspending && !g_usb.reset_pending && !g_release &&
-	       !g_shutdown_requested) {
+	       !g_usb.suspending && !g_usb.reset_pending && !g_release) {
+		if (g_shutdown_requested) {
+			prepare_remote_wake();
+			g_shutdown_thread_quiesced = 1;
+			BARRIER();
+			return;
+		}
 		drain_rx();
 		xa_dongle_poll(&g_dongle);
 		for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
@@ -1489,44 +1542,20 @@ static u8 *current_kthread(void)
 	return *(u8 **)(pcr + 0x100);
 }
 
-static void unregister_shutdown_notification(void)
-{
-	if (g_shutdown_registered && pHalRegisterShutdownNotification) {
-		pHalRegisterShutdownNotification(&g_shutdown_registration, 0);
-		g_shutdown_registered = 0;
-		BARRIER();
-	}
-}
-
-/* Runs before the HAL powers the console down. Quiesce the normal driver
- * thread first, then mirror xone's client power-off + MT7612 WoW + USB wake path. */
-static void NTAPI xa_shutdown_notification(struct xa_shutdown_registration *registration)
+/* Run the upstream xone suspend sequence on XA's normal USB-owning thread.
+ * USB remote wake is armed during radio startup, before the adapter can be suspended. */
+static void prepare_remote_wake(void)
 {
 	int err;
 
-	(void)registration;
 	if (!g_usb.node || g_usb.gone || g_usb.broken || g_adapter < 0 ||
-	    adapters[g_adapter].pid != 0x02E6 || g_xa.state != XA_RUNNING ||
-	    !g_remote_wake_armed)
+	    adapters[g_adapter].pid != 0x02E6 || !g_remote_wake_armed)
 		return;
 
-	xa_log("wake: shutdown notification; preparing 02e6 remote wake\n");
-	g_shutdown_requested = 1;
-	BARRIER();
+	g_wow_ready = 0;
+	xa_log("wake: preparing original 02e6 adapter for Guide wake\n");
 
-	/* The shutdown callback can run on a different thread from the USB worker. */
-	if (current_kthread() != g_driver_kthread) {
-		for (u32 ms = 0; ms < 3000 && !g_shutdown_thread_quiesced; ms++)
-			xa_sleep_ms(1);
-		if (!g_shutdown_thread_quiesced) {
-			g_shutdown_requested = 0;
-			BARRIER();
-			xa_log("wake: driver thread did not quiesce; skipping wake setup\n");
-			return;
-		}
-	}
-
-	/* Send GIP power-off to each connected controller before entering WoW. */
+	/* Ask each connected controller to power off, then let its disconnect arrive. */
 	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
 		struct xa_client *client = g_dongle.clients[i];
 		struct gip_client *gc = client ? client->priv : NULL;
@@ -1538,33 +1567,78 @@ static void NTAPI xa_shutdown_notification(struct xa_shutdown_registration *regi
 				       client->wcid, err);
 		}
 	}
-
 	err = xa_usb_out_flush(&g_usb);
 	if (err && err != -XA_EIO) {
-		xa_log("wake: could not flush controller power-off packets: %d\n", err);
+		xa_log("wake: controller power-off flush failed: %d\n", err);
 		return;
 	}
-	xa_usb_out_async(0);
 
+	for (u32 ms = 0; ms < 1500 && g_dongle.client_count; ms += 10) {
+		drain_rx();
+		xa_dongle_poll(&g_dongle);
+		xa_sleep_ms(10);
+	}
+	if (g_dongle.client_count)
+		xa_log("wake: %d controller(s) remained associated at suspend\n",
+		       g_dongle.client_count);
+
+	/* Match xone: disable pairing before stopping the USB receive transfers. */
+	err = xa_dongle_set_pairing(&g_dongle, false);
+	if (err)
+		xa_log("wake: pairing-off command failed: %d\n", err);
+	err = xa_usb_out_flush(&g_usb);
+	if (err && err != -XA_EIO) {
+		xa_log("wake: pairing-off flush failed: %d\n", err);
+		return;
+	}
+
+	/* No more asynchronous OUTs; stop the continuously requeued bulk-IN transfers. */
+	xa_usb_out_async(0);
+	xa_usb_rx_set_ready(0);
 	err = xa_usb_stop_in(&g_usb);
 	if (err) {
 		xa_log("wake: could not quiesce USB receive transfers: %d\n", err);
 		return;
 	}
 
-	err = xa_dongle_set_pairing(&g_dongle, false);
-	if (err) {
-		xa_log("wake: could not close pairing before shutdown: %d\n", err);
-		return;
-	}
-
+	/* These MCU commands are bulk-OUT only, matching xone's post-URB suspend path. */
 	err = xa_mt_suspend_radio(&g_dongle.mt);
 	if (err) {
 		xa_log("wake: MT7612 WoW setup failed: %d\n", err);
 		return;
 	}
 
+	g_wow_ready = 1;
+	BARRIER();
 	xa_log("wake: MT7612 WoW active; USB remote wake is armed\n");
+}
+
+/* Normal power-off enters HalReturnToFirmware(HalPowerDownRoutine == 5).
+ * Do not block from the power-down DPC; the driver thread owns the suspend handoff. */
+BODY void XaHalReturnToFirmwareHookC(u32 routine)
+{
+	if (routine == 5 && pHalIsExecutingPowerDownDpc &&
+	    !pHalIsExecutingPowerDownDpc() && current_kthread() != g_driver_kthread &&
+	    g_xa.state == XA_RUNNING && g_usb.node && !g_usb.gone && !g_usb.broken &&
+	    g_adapter >= 0 && adapters[g_adapter].pid == 0x02E6 && g_remote_wake_armed &&
+	    !g_shutdown_requested) {
+		g_shutdown_thread_quiesced = 0;
+		g_wow_ready = 0;
+		BARRIER();
+		xa_log("wake: normal power-down intercepted; asking driver thread to arm WoW\n");
+		g_shutdown_requested = 1;
+		BARRIER();
+
+		for (u32 ms = 0; ms < 4000 && !g_shutdown_thread_quiesced; ms++)
+			xa_sleep_ms(1);
+
+		if (g_shutdown_thread_quiesced && g_wow_ready)
+			xa_log("wake: preparation complete; continuing normal power-down\n");
+		else
+			xa_log("wake: preparation did not complete; continuing normal power-down\n");
+	}
+
+	((void (*)(u32))d_hal_return.trampoline)(routine);
 }
 
 static void raise_priority(void)
@@ -1796,20 +1870,22 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete))
 		goto failed;
 
-	/* Ordinal 47 is the retail HAL shutdown-notification registration export. */
+	/* Resolve 9199's HalReturnToFirmware and DPC-context query before hooking power-off. */
 	{
-		void *fn = NULL;
-		XexGetProcedureAddress(krnl, ORD_HalRegisterShutdownNotification, &fn);
-		if (fn) {
-			pHalRegisterShutdownNotification =
-				(void (NTAPI *)(struct xa_shutdown_registration *, u8))fn;
-			g_shutdown_registration.notification_routine = xa_shutdown_notification;
-			g_shutdown_registration.priority = 0x7fffffff;
-			pHalRegisterShutdownNotification(&g_shutdown_registration, 1);
-			g_shutdown_registered = 1;
-			xa_log("wake: registered HAL shutdown notification\n");
+		void *hal_return = NULL, *is_power_down_dpc = NULL;
+		XexGetProcedureAddress(krnl, ORD_HalReturnToFirmware, &hal_return);
+		XexGetProcedureAddress(krnl, ORD_HalIsExecutingPowerDownDpc, &is_power_down_dpc);
+		if (hal_return && is_power_down_dpc) {
+			pHalIsExecutingPowerDownDpc = (u32 (*)(void))is_power_down_dpc;
+			if (detour_install(&d_hal_return, "HalReturnToFirmware", hal_return,
+					   (void *)XaHalReturnToFirmwareHook)) {
+				pHalIsExecutingPowerDownDpc = NULL;
+				xa_log("wake: could not hook HalReturnToFirmware\n");
+			} else {
+				xa_log("wake: normal power-down hook installed\n");
+			}
 		} else {
-			xa_log("wake: HAL shutdown notification export unavailable\n");
+			xa_log("wake: 9199 HAL power-down exports unavailable; wake hook disabled\n");
 		}
 	}
 
