@@ -25,6 +25,7 @@
 #define XA_MT_CH_5G_HIGH 0x02
 
 #define XA_MT_WCID_KEY_LEN 16
+#define XA_MT_NUM_WCID 17 /* WCID 0 unused; controllers use 1..16 */
 
 /* commands specific to the adapter's firmware */
 enum xa_mt_ms_command {
@@ -858,6 +859,67 @@ static void init_registers(struct xa_mt *mt)
 		xa_mt_write(mt, regs[i][0], regs[i][1]);
 }
 
+static int clear_table_range(struct xa_mt *mt, u32 start, u32 len)
+{
+	u8 zero[32] = { 0 };
+
+	while (len) {
+		u32 n = MIN(len, (u32)sizeof(zero));
+		int err = write_burst(mt, start, zero, (int)n);
+
+		if (err)
+			return err;
+
+		start += n;
+		len -= n;
+	}
+
+	return 0;
+}
+
+/*
+ * The MT76 WCID and shared-key tables reside in SRAM that firmware does not
+ * clear on reboot. Stale cipher attributes can make the chip decrypt a new
+ * controller's plaintext GIP announce with an old key, silently dropping it.
+ * Clear the same tables as upstream xone PR #240 before radio calibration.
+ * Deliberately leave the WCID address table untouched.
+ */
+static int clear_key_tables(struct xa_mt *mt)
+{
+	int i, err;
+
+	for (i = 0; i < XA_MT_NUM_WCID; i++) {
+		err = clear_table_range(mt, MT_WCID_ATTR(i), 4);
+		if (err)
+			return err;
+
+		err = clear_table_range(mt, MT_WCID_IV(i), 8);
+		if (err)
+			return err;
+
+		err = clear_table_range(mt, MT_WCID_KEY(i), 32);
+		if (err)
+			return err;
+	}
+
+	/* Shared keys: 8 BSS x 4 key indices x 32 bytes per bank. */
+	err = clear_table_range(mt, MT_SKEY_BASE_0, 8 * 4 * 32);
+	if (err)
+		return err;
+
+	err = clear_table_range(mt, MT_SKEY_BASE_1, 8 * 4 * 32);
+	if (err)
+		return err;
+
+	/* Shared-key modes: 2 BSS per register, 8 BSS per bank. */
+	err = clear_table_range(mt, MT_SKEY_MODE_BASE_0, 4 * 4);
+	if (err)
+		return err;
+
+	return clear_table_range(mt, MT_SKEY_MODE_BASE_1, 4 * 4);
+}
+
+
 int xa_mt_init_radio(struct xa_mt *mt)
 {
 	u8 id[4];
@@ -877,6 +939,10 @@ int xa_mt_init_radio(struct xa_mt *mt)
 		return err;
 
 	init_registers(mt);
+
+	err = clear_key_tables(mt);
+	if (err)
+		return err;
 
 	err = calibrate_crystal(mt);
 	if (err)
