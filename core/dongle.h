@@ -66,7 +66,10 @@ struct xa_dongle {
 /* longest valid 802.11 MPDU (2304 body + headers), with margin */
 #define XA_MAX_MPDU_LEN 2400
 
-/* after the firmware is running: radio init, then pairing mode so known controllers reconnect */
+/* initialize the radio while RX events are discarded during hardware setup */
+int xa_dongle_init_radio(struct xa_dongle *dongle);
+
+/* radio init followed by pairing mode; used by platforms without a deferred RX ring */
 int xa_dongle_start(struct xa_dongle *dongle);
 
 /* before letting go of the adapter: clients removed, pairing off, radio stopped */

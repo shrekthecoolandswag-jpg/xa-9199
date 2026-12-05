@@ -79,6 +79,9 @@ int xa_usb_start_in(struct xa_usb *usb, struct xa_xfer *x, u8 ep, u8 *buf, u32 s
  * valid until the next call. */
 int xa_usb_rx_next(const u8 **data, u8 *ep);
 
+/* discard pre-radio RX traffic and enable delivery only when radio init is complete */
+u32 xa_usb_rx_set_ready(int ready);
+
 /* frames dropped because the ring was full; IN completions with an error status */
 extern volatile u32 xa_rx_dropped, xa_rx_errors;
 

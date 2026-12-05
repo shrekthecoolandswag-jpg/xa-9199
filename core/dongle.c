@@ -55,6 +55,7 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 static void pairing_scan(struct xa_dongle *dongle, u64 now)
 {
 	struct xa_mt_channel *chan;
+	int err;
 
 	dongle->next_scan = now + XA_DONGLE_PAIR_SCAN_INTERVAL_MS;
 
@@ -65,10 +66,14 @@ static void pairing_scan(struct xa_dongle *dongle, u64 now)
 
 	dongle->scan_idx = (dongle->scan_idx + 1) % XA_MT_NUM_CHANNELS;
 	chan = &dongle->mt.channels[dongle->scan_idx];
-	if (!xa_mt_switch_channel(&dongle->mt, chan))
+	err = xa_mt_switch_channel(&dongle->mt, chan);
+	if (!err) {
 		dongle->mt.channel = chan;
-	if (xa_debug)
-		xa_log("dongle: pairing scan on channel %u\n", chan->index);
+		xa_log("dongle: pairing scan switched to channel %u\n", chan->index);
+	} else {
+		xa_log("dongle: pairing scan switch to channel %u failed: %d\n",
+		       chan->index, err);
+	}
 	dongle->last_wlan_rx = now;
 }
 
@@ -141,7 +146,7 @@ void xa_dongle_stop(struct xa_dongle *dongle)
 	xa_mt_stop_radio(&dongle->mt);
 }
 
-int xa_dongle_start(struct xa_dongle *dongle)
+int xa_dongle_init_radio(struct xa_dongle *dongle)
 {
 	int err = 0;
 
@@ -152,6 +157,13 @@ int xa_dongle_start(struct xa_dongle *dongle)
 		xa_log("dongle: radio init timed out, retrying\n");
 		xa_sleep_ms(500);
 	}
+	return err;
+}
+
+int xa_dongle_start(struct xa_dongle *dongle)
+{
+	int err = xa_dongle_init_radio(dongle);
+
 	if (err)
 		return err;
 
@@ -450,13 +462,28 @@ static void process_frame(struct xa_dongle *dongle, const u8 *frame, int len,
 		}
 		break;
 	case IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_ASSOC_REQ:
-		/* the channel scan can produce associations from invalid addresses; and
-		 * never take a client while the received data is known to be corrupt */
-		if (!ether_addr_is_valid(frame + 10) || dongle->rx_corrupt)
+		/* The controller's association is the first visible step of reconnect. */
+		xa_log("rx: association request from %02x:%02x:%02x:%02x:%02x:%02x "
+		       "on channel %u (pairing=%u corrupt=%u)\n",
+		       frame[10], frame[11], frame[12], frame[13], frame[14], frame[15],
+		       dongle->mt.channel ? dongle->mt.channel->index : 0,
+		       dongle->pairing, dongle->rx_corrupt);
+		if (!ether_addr_is_valid(frame + 10)) {
+			xa_log("rx: rejecting association request with invalid address\n");
 			break;
+		}
+		if (dongle->rx_corrupt) {
+			xa_log("rx: rejecting association request because RX is marked corrupt\n");
+			break;
+		}
 		if (dongle->pairing)
 			dongle->last_wlan_rx = xa_now_ms();
-		add_client(dongle, frame + 10);
+		{
+			int err = add_client(dongle, frame + 10);
+
+			if (err)
+				xa_log("dongle: association setup failed: %d\n", err);
+		}
 		break;
 	case IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_DISASSOC:
 		remove_client(dongle, wcid);

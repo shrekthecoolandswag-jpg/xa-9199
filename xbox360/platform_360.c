@@ -202,7 +202,28 @@ volatile u32 xa_rx_dropped, xa_rx_errors;
 static struct xa_usb *rx_usb;
 static u8 rx_ring[RX_RING_SIZE] __attribute__((aligned(128)));
 static volatile u32 rx_write, rx_read; /* write: the DPC's, read: the thread's */
+static volatile int rx_ready;
+static volatile u32 rx_pre_ready_dropped;
 static u8 rx_frame[RX_FRAME_MAX] __attribute__((aligned(4)));
+
+u32 xa_usb_rx_set_ready(int ready)
+{
+	if (!ready) {
+		rx_ready = 0;
+		BARRIER();
+		rx_read = rx_write;
+		rx_pre_ready_dropped = 0;
+		xa_rx_dropped = 0;
+		xa_rx_errors = 0;
+		BARRIER();
+	} else {
+		BARRIER();
+		rx_ready = 1;
+		BARRIER();
+	}
+
+	return rx_pre_ready_dropped;
+}
 
 static void ring_put(u32 pos, const void *src, u32 n)
 {
@@ -246,16 +267,21 @@ long XaInDoneC(struct usbd_transfer *t, long status)
 	x->status = status;
 	x->length_after = t->length;
 	if (status >= 0) {
-		u32 len = frame_length(x), need = sizeof(struct rx_hdr) + ROUND_UP(len, 4);
-		struct rx_hdr h = { len, x->ep };
-
-		if (RX_RING_SIZE - (rx_write - rx_read) < need) {
-			xa_rx_dropped++;
+		if (!rx_ready) {
+			/* Don't replay firmware/radio-init traffic after pairing is enabled. */
+			rx_pre_ready_dropped++;
 		} else {
-			ring_put(rx_write, &h, sizeof(h));
-			ring_put(rx_write + sizeof(h), x->buffer, len);
-			BARRIER();
-			rx_write += need;
+			u32 len = frame_length(x), need = sizeof(struct rx_hdr) + ROUND_UP(len, 4);
+			struct rx_hdr h = { len, x->ep };
+
+			if (RX_RING_SIZE - (rx_write - rx_read) < need) {
+				xa_rx_dropped++;
+			} else {
+				ring_put(rx_write, &h, sizeof(h));
+				ring_put(rx_write + sizeof(h), x->buffer, len);
+				BARRIER();
+				rx_write += need;
+			}
 		}
 	} else {
 		xa_rx_errors++;
