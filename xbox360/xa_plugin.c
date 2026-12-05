@@ -329,8 +329,11 @@ static long open_group(void *node, struct xa_xfer *x, int count, int type, int a
 BODY void XaAddDeviceC(void *node)
 {
 	struct xa_usb *u = &g_usb;
+	u64 started = xa_now_ms(), stage;
 
 	g_xa.adds++;
+	xa_log("trace: AddDevice ENTER node=%08x add_count=%u adapter_index=%d\n",
+	       (u32)node, g_xa.adds, g_adapter);
 	g_xa.node = (u32)node;
 	xa_log("usb: adding device %08x\n", (u32)node);
 	usbd.add_device_complete(node, 0);
@@ -339,11 +342,23 @@ BODY void XaAddDeviceC(void *node)
 	memset(&u->bulk_out, 0, sizeof(u->bulk_out));
 	memset(u->in_cmd, 0, sizeof(u->in_cmd));
 	memset(u->in_wlan, 0, sizeof(u->in_wlan));
+	stage = xa_now_ms();
 	u->open_status[0] = usbd.open_default_endpoint(node, &u->ctrl.c);
+	xa_log("trace: endpoint default open elapsed=%u result=%08x\n",
+	       (u32)(xa_now_ms() - stage), (u32)u->open_status[0]);
+	stage = xa_now_ms();
 	u->open_status[1] = open_group(node, &u->bulk_out, 1, USBD_TYPE_BULK, XA_MT_EP_OUT);
+	xa_log("trace: endpoint bulk-OUT open elapsed=%u result=%08x\n",
+	       (u32)(xa_now_ms() - stage), (u32)u->open_status[1]);
+	stage = xa_now_ms();
 	u->open_status[2] = open_group(node, u->in_cmd, XA_XFER_IN_COUNT, USBD_TYPE_BULK, EP_IN_CMD);
+	xa_log("trace: endpoint cmd-IN open elapsed=%u result=%08x\n",
+	       (u32)(xa_now_ms() - stage), (u32)u->open_status[2]);
+	stage = xa_now_ms();
 	u->open_status[3] = open_group(node, u->in_wlan, XA_XFER_IN_COUNT, USBD_TYPE_BULK,
 				       EP_IN_WLAN);
+	xa_log("trace: endpoint wlan-IN open elapsed=%u result=%08x\n",
+	       (u32)(xa_now_ms() - stage), (u32)u->open_status[3]);
 	for (int i = 0; i < 4; i++)
 		g_xa.open_status[i] = u->open_status[i];
 	xa_log("usb: endpoints opened: %08x %08x %08x %08x\n", (u32)u->open_status[0],
@@ -355,6 +370,8 @@ BODY void XaAddDeviceC(void *node)
 	u->generation++;
 	BARRIER();
 	u->node = node;
+	xa_log("trace: AddDevice EXIT elapsed=%u ms gone=%u broken=%u generation=%u\n",
+	       (u32)(xa_now_ms() - started), u->gone, u->broken, u->generation);
 	/* with no firmware at all the adapter stays unused: keep that the state xa.py shows */
 	if (g_xa.state != XA_NO_FIRMWARE)
 		g_xa.state = XA_ADDED;
@@ -1881,29 +1898,43 @@ BODY u32 XaThreadC(void *context)
 			wait_ms(1000);
 	/* Use XAM's dashboard-state signal rather than guessing with a fixed delay. */
 	if (XA_STAGE >= 6) {
+		u64 stage = xa_now_ms();
 		xa_log("xa: waiting for dashboard-ready signal\n");
 		flush_log(true);
 		wait_for_dashboard();
+		xa_log("trace: dashboard-ready wait complete elapsed=%u ms\n",
+		       (u32)(xa_now_ms() - stage));
 	}
 	/* as a boot plugin we can be up before XAM or the drives: retry those */
 	{
-		int err;
+		int err, attempts = 0;
+		u64 stage = xa_now_ms();
 
-		for (unsigned int ms = 0; (err = xa_xinput_init()) == -XA_ENODEV && ms < BOOT_RETRY_MS;
-		     ms += 250) {
-			wait_ms(250);
-		}
+		do {
+			err = xa_xinput_init();
+			attempts++;
+			if (err == -XA_ENODEV && attempts * 250 < BOOT_RETRY_MS)
+				wait_ms(250);
+			else
+				break;
+		} while (1);
 		xa_log("xa: xinput setup result %d\n", err);
+		xa_log("trace: XInput init attempts=%d elapsed=%u ms result=%d\n",
+		       attempts, (u32)(xa_now_ms() - stage), err);
 		flush_log(true);
 	}
 	{
-		int have_firmware = 0;
+		int have_firmware = 0, attempts = 0;
+		u64 stage = xa_now_ms();
 		for (unsigned int ms = 0; ms <= BOOT_RETRY_MS; ms += 1000) {
+			attempts++;
 			have_firmware = load_all_firmware();
 			if (have_firmware || ms == BOOT_RETRY_MS)
 				break;
 			wait_ms(1000);
 		}
+		xa_log("trace: firmware search attempts=%d elapsed=%u ms found=%d\n",
+		       attempts, (u32)(xa_now_ms() - stage), have_firmware);
 		if (!have_firmware) {
 			xa_log("xa: no firmware found after %u s, giving up\n", BOOT_RETRY_MS / 1000);
 			g_xa.state = XA_NO_FIRMWARE;
@@ -1915,8 +1946,13 @@ BODY u32 XaThreadC(void *context)
 
 	/* Do not synthesize a port event until the class-driver link DPC has
 	 * published the entry into the retail Usbd list. */
-	for (unsigned int ms = 0; ms < 10000 && !g_driver_linked; ms += 10)
-		wait_ms(10);
+	{
+		u64 stage = xa_now_ms();
+		for (unsigned int ms = 0; ms < 10000 && !g_driver_linked; ms += 10)
+			wait_ms(10);
+		xa_log("trace: class-driver link wait elapsed=%u ms linked=%u\n",
+		       (u32)(xa_now_ms() - stage), g_driver_linked);
+	}
 	if (!g_driver_linked) {
 		xa_log("usb: class-driver link DPC did not complete; refusing boot rescan\n");
 		g_xa.state = XA_FAILED;
@@ -1928,8 +1964,12 @@ BODY u32 XaThreadC(void *context)
 	for (u32 c = 0; c < 4; c++)
 		g_boot_rescan_attempted[c] = 0;
 	BARRIER();
-	for (unsigned int attempt = 0; attempt < 120; attempt++) {
-		g_boot_rescan_done = 0;
+	{
+		u64 stage = xa_now_ms();
+		unsigned int attempts = 0;
+		for (unsigned int attempt = 0; attempt < 120; attempt++) {
+			attempts++;
+			g_boot_rescan_done = 0;
 		g_boot_rescan_busy = 0;
 		BARRIER();
 		xa_usbd_run(rescan_boot_ports, NULL);
@@ -1942,8 +1982,11 @@ BODY u32 XaThreadC(void *context)
 		}
 		if (!g_boot_rescan_busy)
 			break;
-		if (attempt != 119)
-			wait_ms(250);
+			if (attempt != 119)
+				wait_ms(250);
+		}
+		xa_log("trace: boot USB rescan attempts=%u elapsed=%u ms done=%u busy=%u\n",
+		       attempts, (u32)(xa_now_ms() - stage), g_boot_rescan_done, g_boot_rescan_busy);
 	}
 	xa_log("xa: waiting for an adapter\n");
 
