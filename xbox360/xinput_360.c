@@ -434,12 +434,18 @@ void xa_xinput_shutdown(void)
 static bool xam_request(u32 req, int slot)
 {
 	u32 head = xam_head;
+	u32 depth = head - xam_tail;
 
-	if (!xam_running || head - xam_tail >= XAM_QUEUE)
+	if (!xam_running || depth >= XAM_QUEUE) {
+		xa_log("trace: XAM enqueue REJECT req=%u slot=%d running=%u depth=%u\n",
+		       req, slot, xam_running, depth);
 		return false;
+	}
 	xam_queue[head % XAM_QUEUE] = req << 8 | (u32)slot;
 	BARRIER();
 	xam_head = head + 1;
+	xa_log("trace: XAM enqueue req=%u slot=%d head=%u tail=%u depth=%u\n",
+	       req, slot, head + 1, xam_tail, depth + 1);
 	return true;
 }
 
@@ -502,7 +508,12 @@ static void do_unbind(int slot)
 
 void xa_xinput_notify(int msg)
 {
-	if (msg >= 0 && msg < XA_NOTIFY_COUNT && !xam_request(REQ_NOTIFY, msg))
+	bool queued;
+	xa_log("trace: notify request msg=%d valid=%u xam_running=%u\n",
+	       msg, msg >= 0 && msg < XA_NOTIFY_COUNT, xam_running);
+	queued = msg >= 0 && msg < XA_NOTIFY_COUNT && xam_request(REQ_NOTIFY, msg);
+	xa_log("trace: notify request result msg=%d queued=%u\n", msg, queued);
+	if (msg >= 0 && msg < XA_NOTIFY_COUNT && !queued)
 		xa_log("xinput: notification %d not queued\n", msg);
 }
 
@@ -511,14 +522,21 @@ static void do_notify(int msg)
 	u16 *w = notify_wide[msg];
 	const char *s = notify_text[msg];
 	int i;
+	u64 started = xa_now_ms();
 
-	if (!pXNotifyQueueUI)
+	xa_log("trace: do_notify BEGIN msg=%d text=%s XNotifyQueueUI=%08x\n",
+	       msg, s, (u32)pXNotifyQueueUI);
+	if (!pXNotifyQueueUI) {
+		xa_log("trace: do_notify ABORT no XNotifyQueueUI export\n");
 		return;
+	}
 	for (i = 0; s[i] && i < (int)ARRAY_SIZE(notify_wide[0]) - 1; i++)
 		w[i] = (u8)s[i];
 	w[i] = 0;
 	pXNotifyQueueUI(NOTIFY_TYPE, NOTIFY_USER_ANY, NOTIFY_AREAS, w, 0);
 	xa_log("xinput: notified \"%s\"\n", s);
+	xa_log("trace: do_notify END msg=%d elapsed=%u ms\n",
+	       msg, (u32)(xa_now_ms() - started));
 }
 
 /* Experiment for 9199: popups asked for from the system XAM thread never appeared, so ask
@@ -527,11 +545,14 @@ static void do_notify(int msg)
 static int show_notify(int msg)
 {
 	HANDLE thread;
-	u32 tid;
+	u32 tid = 0;
+	u64 started = xa_now_ms();
 	u32 st = (u32)ExCreateThread(&thread, XAM_THREAD_STACK, &tid, 0, (void *)XaXamThread,
 				     (void *)(msg + 1), 0);
 
 	xa_log("xinput: popup thread for message %d: status %08x\n", msg, st);
+	xa_log("trace: popup thread create msg=%d elapsed=%u ms tid=%u\n",
+	       msg, (u32)(xa_now_ms() - started), tid);
 	if (st >> 31)
 		return (int)st;
 	NtClose(thread);
@@ -556,6 +577,8 @@ HOOK u32 XaXamThreadC(void *context)
 
 			BARRIER();
 			xam_tail++;
+			xa_log("trace: XAM dequeue req=%u slot=%d head=%u tail=%u depth=%u\n",
+			       r >> 8, slot, xam_head, xam_tail, xam_head - xam_tail);
 			if (r >> 8 == REQ_BIND)
 				do_bind(slot);
 			else if (r >> 8 == REQ_UNBIND)
