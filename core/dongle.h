@@ -9,6 +9,7 @@
 
 #define XA_DONGLE_MAX_CLIENTS 16
 #define XA_DONGLE_PAIRING_TIMEOUT_MS 60000
+#define XA_DONGLE_PAIR_SCAN_INTERVAL_MS 2000
 
 /* IN endpoints and the buffer size each needs */
 #define XA_DONGLE_LEN_CMD_PKT 0x0654
@@ -44,8 +45,12 @@ struct xa_dongle {
 	int client_count;
 
 	bool pairing;
+	bool no_scan; /* testing: stay on the starting channel while pairing */
 	bool no_led;  /* testing: never send the LED command */
 	u64 pairing_until;
+	u64 last_wlan_rx;
+	u64 next_scan;
+	u8 scan_idx;
 
 	/* received-frame sanity, to detect an adapter whose RX DMA delivers garbage */
 	u32 rx_good, rx_bad;
@@ -56,7 +61,7 @@ struct xa_dongle {
 /* longest valid 802.11 MPDU (2304 body + headers), with margin */
 #define XA_MAX_MPDU_LEN 2400
 
-/* after the firmware is running: initialize the radio and wait for paired controllers */
+/* after the firmware is running: radio init, then pairing mode so known controllers reconnect */
 int xa_dongle_start(struct xa_dongle *dongle);
 
 /* before letting go of the adapter: clients removed, pairing off, radio stopped */
@@ -65,7 +70,7 @@ void xa_dongle_stop(struct xa_dongle *dongle);
 /* one received USB buffer, from either IN endpoint */
 void xa_dongle_rx(struct xa_dongle *dongle, const u8 *data, int len);
 
-/* pairing timeout; call every few milliseconds */
+/* timers (pairing timeout, pairing channel scan); call every few milliseconds */
 void xa_dongle_poll(struct xa_dongle *dongle);
 
 int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable);
