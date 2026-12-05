@@ -474,18 +474,15 @@ int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len)
 		return err;
 
 	if (val) {
-		/* firmware is already running: restart it */
-		xa_log("mt76: firmware present, resetting it\n");
-		apply_rf_patch(mt);
-		err = load_ivb(mt);
-		if (err)
+		/* The warm IVB restart leaves USB DMA/FCE in a stale state on
+		 * adapters that stay powered across host reboots. Reset the MCU
+		 * to ROM, then use the same complete firmware path as a cold boot. */
+		xa_log("mt76: firmware present, resetting MCU to ROM\n");
+		err = xa_usb_ctrl(mt->usb, USB_DIR_OUT | USB_TYPE_VENDOR,
+				  MT_VEND_DEV_MODE, 0x01, 0, NULL, 0);
+		if (err < 0)
 			return err;
-		if (!poll_register(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, 0x80000000, 0x80000000))
-			return -XA_ETIMEDOUT;
-
-		/* the MCU needs time to finish starting before it takes commands */
-		xa_sleep_ms(500);
-		return 0;
+		xa_sleep_ms(10);
 	}
 
 	xa_log("mt76: uploading firmware (%u bytes)\n", fw_len);
