@@ -1294,11 +1294,6 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	g_usb.reset_pending = 0;
 	BARRIER();
 	memset(&g_dongle, 0, sizeof(g_dongle));
-	/* The original 02e6 has a fixed pairing channel; channel hopping slows
-	 * reconnect and is unnecessary on this adapter. Keep scanning for 02fe. */
-	g_dongle.no_scan = adapters[g_adapter].pid == 0x02E6;
-	if (g_dongle.no_scan)
-		xa_log("xa: original 02e6 adapter; pairing channel scan disabled\n");
 	g_dongle.ops = &dongle_ops;
 	g_dongle.mt.usb = &g_usb;
 	g_dongle.no_led = g_xa.no_led;
