@@ -1423,10 +1423,13 @@ static void wait_ms(unsigned int ms)
 	}
 }
 
-static void start_in(struct xa_xfer *x, u8 ep, u8 *buf, u32 size)
+static int start_in(struct xa_xfer *x, u8 ep, u8 *buf, u32 size)
 {
-	if (xa_usb_start_in(&g_usb, x, ep, buf, size))
+	int err = xa_usb_start_in(&g_usb, x, ep, buf, size);
+
+	if (err)
 		g_xa.rx_errors++;
+	return err;
 }
 
 /* hands the frames the IN completions queued to the core (platform_360.c keeps the
