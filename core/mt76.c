@@ -526,8 +526,8 @@ int xa_mt_load_firmware(struct xa_mt *mt, const u8 *fw, u32 fw_len)
 	int err;
 	u64 started = xa_now_ms(), stage;
 
-	xa_log("trace: mt76 firmware load ENTER fw=%u usb=%p node=%p\n", fw_len,
-	       mt->usb, mt->usb ? mt->usb->node : NULL);
+	xa_log("trace: mt76 firmware load ENTER fw=%u usb=%p\n", fw_len,
+	       mt->usb);
 	stage = xa_now_ms();
 	err = read_register(mt, MT_FCE_DMA_ADDR | MT_VEND_TYPE_CFG, &val);
 	xa_log("trace: mt76 firmware-presence read elapsed=%u result=%d value=%08x\n",
