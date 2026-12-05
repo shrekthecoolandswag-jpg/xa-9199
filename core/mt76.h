@@ -61,6 +61,7 @@ struct xa_mt {
 	u8 address[ETH_ALEN];
 	struct xa_mt_channel channels[XA_MT_NUM_CHANNELS];
 	struct xa_mt_channel *channel;
+	struct xa_mt_channel *home_channel;
 };
 
 /* message buffer with headroom for the headers pushed in front of a payload */

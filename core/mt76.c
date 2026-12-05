@@ -661,6 +661,9 @@ static int init_channels(struct xa_mt *mt)
 	if (!mt->channel)
 		mt->channel = &mt->channels[XA_MT_NUM_CHANNELS - 1];
 
+	/* Stable channel for reconnect beacons after temporary pairing scans. */
+	mt->home_channel = mt->channel;
+
 	xa_mt_write(mt, MT_RX_FILTR_CFG, 0x017f17);
 	xa_log("mt76: channel %u\n", mt->channel->index);
 
@@ -1063,7 +1066,8 @@ int xa_mt_suspend_radio(struct xa_mt *mt)
 
 static int write_beacon(struct xa_mt *mt, bool pair)
 {
-	/* information element with Microsoft's OUI (00:50:f2), incl. the channel */
+	/* Microsoft's vendor IE. The physical RF channel is conveyed by the channel
+	 * on which the beacon is transmitted; vendor byte 14 remains reserved/zero. */
 	u8 ie[] = {
 		0x00, 0x00, 0xdd, 0x10, 0x00, 0x50, 0xf2, 0x11, 0x01, 0x10,
 		pair, 0xa5, 0x30, 0x99, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1074,7 +1078,7 @@ static int write_beacon(struct xa_mt *mt, bool pair)
 	u8 buf[XA_MT_TXWI_LEN + IEEE80211_HDR_3ADDR_LEN + 12 + sizeof(ie)];
 	u8 *p = buf;
 
-	ie[14] = mt->channel ? mt->channel->index : 1;
+	/* Keep reserved vendor byte 14 at zero; do not encode the RF channel. */
 	xa_log("diag: beacon template pair=%u channel=%u vendor=%02x %02x %02x %02x "
 	       "%02x %02x %02x %02x %02x %02x\n",
 	       pair, mt->channel ? mt->channel->index : 0,

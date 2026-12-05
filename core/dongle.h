@@ -55,6 +55,7 @@ struct xa_dongle {
 	u64 pairing_until;
 	u64 last_wlan_rx;
 	u64 next_scan;
+	u64 restore_channel_at;
 	u8 scan_idx;
 
 	/* received-frame sanity, to detect an adapter whose RX DMA delivers garbage */

@@ -217,6 +217,19 @@ static int send_cmd(struct gip_client *gc, u8 command, u8 options, const void *d
 	return send_pkt(gc, &hdr, data);
 }
 
+/* MS-GIPUSB shutdown sequence: OFF followed immediately by STOP. */
+int gip_power_off(struct gip_client *gc)
+{
+	u8 mode = GIP_PWR_OFF;
+	int err = send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, &mode, sizeof(mode));
+
+	if (err)
+		return err;
+
+	mode = GIP_PWR_STOP;
+	return send_cmd(gc, GIP_CMD_POWER, GIP_OPT_INTERNAL, &mode, sizeof(mode));
+}
+
 static int acknowledge(struct gip_client *gc, const struct gip_header *ack)
 {
 	u32 len = ack->chunk_offset + ack->packet_length;

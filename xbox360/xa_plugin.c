@@ -1473,9 +1473,6 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		return;
 	}
 
-	/* Arm USB remote wake after firmware/radio initialisation, which can reset device state. */
-	arm_adapter_remote_wake(&g_usb);
-
 	/* The RX ring is intentionally quiet until the radio is ready. */
 	pre_ready_dropped = xa_usb_rx_set_ready(1);
 	xa_log("usb: discarded %u pre-radio IN packets (ring drops=%u errors=%u)\n",
@@ -1542,87 +1539,138 @@ static u8 *current_kthread(void)
 	return *(u8 **)(pcr + 0x100);
 }
 
-/* Run the upstream xone suspend sequence on XA's normal USB-owning thread.
- * USB remote wake is armed during radio startup, before the adapter can be suspended. */
+/* Suspend handoff on XA's normal USB-owning thread. */
 static void prepare_remote_wake(void)
 {
 	int err;
 
-	if (!g_usb.node || g_usb.gone || g_usb.broken || g_adapter < 0 ||
-	    adapters[g_adapter].pid != 0x02E6 || !g_remote_wake_armed)
-		return;
-
 	g_wow_ready = 0;
-	xa_log("wake: preparing original 02e6 adapter for Guide wake\n");
-
-	/* Do not send GIP_PWR_OFF here: that powers the controller down and defeats
-	 * its normal Guide-button wake/reconnect behavior. Let it enter its own idle
-	 * state while the adapter remains in MT7612 wake-on-wireless mode. */
-	err = xa_usb_out_flush(&g_usb);
-	if (err && err != -XA_EIO) {
-		xa_log("wake: controller traffic flush failed: %d\\n", err);
+	if (!g_usb.node || g_usb.gone || g_usb.broken || g_adapter < 0 ||
+	    adapters[g_adapter].pid != 0x02E6) {
+		xa_log("wake: preparation skipped (adapter unavailable or not original 02e6)\n");
+		xa_flush_log();
 		return;
 	}
 
-	/* Match xone: disable pairing before stopping the USB receive transfers. */
+	xa_log("wake: preparing original 02e6 adapter for Guide wake\n");
+	err = xa_usb_out_flush(&g_usb);
+	if (err && err != -XA_EIO) {
+		xa_log("wake: controller traffic flush failed: %d\n", err);
+		xa_flush_log();
+		return;
+	}
+
+	/* MS-GIPUSB requires OFF followed immediately by STOP. */
+	for (int i = 0; i < XA_DONGLE_MAX_CLIENTS; i++) {
+		struct gip_client *gc = g_dongle.clients[i] ?
+			g_dongle.clients[i]->priv : NULL;
+		if (!gc)
+			continue;
+		err = gip_power_off(gc);
+		if (err)
+			xa_log("wake: GIP OFF/STOP failed for client %d: %d\n", i + 1, err);
+	}
+	err = xa_usb_out_flush(&g_usb);
+	if (err && err != -XA_EIO) {
+		xa_log("wake: GIP shutdown flush failed: %d\n", err);
+		xa_flush_log();
+		return;
+	}
+
+	/* Allow controllers to report their power-state transition. */
+	for (u32 ms = 0; ms < 1500 && g_dongle.client_count; ms += 10) {
+		drain_rx();
+		xa_sleep_ms(10);
+	}
+	if (g_dongle.client_count)
+		xa_log("wake: %u controller client(s) remained after GIP shutdown wait\n",
+		       g_dongle.client_count);
+
 	err = xa_dongle_set_pairing(&g_dongle, false);
 	if (err)
 		xa_log("wake: pairing-off command failed: %d\n", err);
 	err = xa_usb_out_flush(&g_usb);
 	if (err && err != -XA_EIO) {
 		xa_log("wake: pairing-off flush failed: %d\n", err);
+		xa_flush_log();
 		return;
 	}
 
-	/* No more asynchronous OUTs; stop the continuously requeued bulk-IN transfers. */
 	xa_usb_out_async(0);
 	xa_usb_rx_set_ready(0);
 	err = xa_usb_stop_in(&g_usb);
 	if (err) {
 		xa_log("wake: could not quiesce USB receive transfers: %d\n", err);
+		xa_flush_log();
 		return;
 	}
 
-	/* These MCU commands are bulk-OUT only, matching xone's post-URB suspend path. */
 	err = xa_mt_suspend_radio(&g_dongle.mt);
 	if (err) {
 		xa_log("wake: MT7612 WoW setup failed: %d\n", err);
+		xa_flush_log();
+		return;
+	}
+
+	/* Arm device-side USB remote wake only at the end of sleep preparation. */
+	arm_adapter_remote_wake(&g_usb);
+	if (!g_remote_wake_armed) {
+		xa_log("wake: USB remote-wake enable failed; allowing ordinary power-down\n");
+		xa_flush_log();
 		return;
 	}
 
 	g_wow_ready = 1;
 	BARRIER();
-	xa_log("wake: MT7612 WoW active; USB remote wake is armed\n");
+	xa_log("wake: MT7612 WoW active and USB remote wake armed\n");
+	xa_flush_log();
 }
 
-/* Normal power-off enters HalReturnToFirmware(HalPowerDownRoutine == 5).
- * Do not block from the power-down DPC; the driver thread owns the suspend handoff. */
+/* Log routine-5 hook entry and the reason it is accepted or rejected. */
 BODY void XaHalReturnToFirmwareHookC(u32 routine)
 {
-	if (routine == 5 && pHalIsExecutingPowerDownDpc &&
-	    !pHalIsExecutingPowerDownDpc() && current_kthread() != g_driver_kthread &&
-	    g_xa.state == XA_RUNNING && g_usb.node && !g_usb.gone && !g_usb.broken &&
-	    g_adapter >= 0 && adapters[g_adapter].pid == 0x02E6 && g_remote_wake_armed &&
-	    !g_shutdown_requested) {
-		g_shutdown_thread_quiesced = 0;
-		g_wow_ready = 0;
-		BARRIER();
-		xa_log("wake: normal power-down intercepted; asking driver thread to arm WoW\n");
-		g_shutdown_requested = 1;
-		BARRIER();
+	if (routine == 5) {
+		const char *reason = NULL;
 
-		for (u32 ms = 0; ms < 4000 && !g_shutdown_thread_quiesced; ms++)
-			xa_sleep_ms(1);
+		if (!pHalIsExecutingPowerDownDpc)
+			reason = "DPC query unavailable";
+		else if (pHalIsExecutingPowerDownDpc())
+			reason = "called from power-down DPC";
+		else if (current_kthread() == g_driver_kthread)
+			reason = "called on driver thread";
+		else if (g_xa.state != XA_RUNNING)
+			reason = "driver not running";
+		else if (!g_usb.node || g_usb.gone || g_usb.broken)
+			reason = "USB adapter unavailable";
+		else if (g_adapter < 0 || adapters[g_adapter].pid != 0x02E6)
+			reason = "adapter is not original 02e6";
+		else if (g_shutdown_requested)
+			reason = "shutdown handoff already requested";
 
-		if (g_shutdown_thread_quiesced && g_wow_ready)
-			xa_log("wake: preparation complete; continuing normal power-down\n");
-		else
-			xa_log("wake: preparation did not complete; continuing normal power-down\n");
+		xa_log("wake: HalReturnToFirmware(5) entered (%s)\n",
+		       reason ? reason : "accepted");
+		if (!reason) {
+			g_shutdown_thread_quiesced = 0;
+			g_wow_ready = 0;
+			BARRIER();
+			xa_log("wake: requesting driver-thread suspend preparation\n");
+			g_shutdown_requested = 1;
+			BARRIER();
+
+			for (u32 ms = 0; ms < 4000 && !g_shutdown_thread_quiesced; ms++)
+				xa_sleep_ms(1);
+
+			if (g_shutdown_thread_quiesced && g_wow_ready)
+				xa_log("wake: preparation complete; continuing normal power-down\n");
+			else
+				xa_log("wake: preparation did not complete; continuing normal power-down\n");
+			/* The driver thread is quiesced now; flush its final preparation logs. */
+			xa_flush_log();
+		}
 	}
 
 	((void (*)(u32))d_hal_return.trampoline)(routine);
 }
-
 static void raise_priority(void)
 {
 	u8 *kt = current_kthread();

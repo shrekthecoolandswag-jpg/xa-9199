@@ -32,6 +32,7 @@ int xa_dongle_set_pairing(struct xa_dongle *dongle, bool enable)
 	/* The beacon/filter state is now changed; LED failure must not desynchronise
 	 * the software pairing state from the adapter. */
 	dongle->pairing = enable;
+	dongle->restore_channel_at = enable ? 0 : xa_now_ms() + 10000;
 	if (enable) {
 		u64 now = xa_now_ms();
 
@@ -135,17 +136,39 @@ void xa_dongle_poll(struct xa_dongle *dongle)
 		}
 	}
 
-	/* Channel hopping is only for the pairing window. Still run the
-	 * stalled-handshake cleanup above after pairing closes, so a failed
-	 * reconnect cannot leave a WCID occupied indefinitely. */
-	if (!dongle->pairing)
+	/* Pairing scans are temporary. Restore the selected home channel after
+	 * the window closes, unless a controller has associated in the meantime. */
+	if (!dongle->pairing) {
+		if (!dongle->client_count && dongle->restore_channel_at &&
+		    now >= dongle->restore_channel_at) {
+			if (dongle->mt.home_channel &&
+			    dongle->mt.channel != dongle->mt.home_channel) {
+				int restore_err = xa_mt_switch_channel(&dongle->mt,
+								 dongle->mt.home_channel);
+				if (!restore_err) {
+					dongle->mt.channel = dongle->mt.home_channel;
+					xa_sleep_ms(1000); /* channel-switch settling time */
+					dongle->restore_channel_at = 0;
+					xa_log("dongle: restored home channel %u after pairing\n",
+					       dongle->mt.channel->index);
+				} else {
+					dongle->restore_channel_at = now + 1000;
+					xa_log("dongle: home-channel restore failed: %d\n", restore_err);
+				}
+			} else {
+				dongle->restore_channel_at = 0;
+			}
+		}
 		return;
+	}
 
 	if (now >= dongle->pairing_until) {
 		xa_log("diag: pairing window expired at channel %u with %u client(s)\n",
 		       dongle->mt.channel ? dongle->mt.channel->index : 0,
 		       dongle->client_count);
 		xa_dongle_set_pairing(dongle, false);
+		/* No pair response is pending when the pairing window expires. */
+		dongle->restore_channel_at = now;
 		return;
 	}
 
@@ -327,6 +350,7 @@ static int add_client(struct xa_dongle *dongle, const u8 *addr)
 	       client->wcid, addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
 	dongle->clients[i] = client;
 	dongle->client_count++;
+	dongle->restore_channel_at = 0;
 	if (dongle->ops && dongle->ops->client_added)
 		dongle->ops->client_added(client);
 	return 0;
@@ -348,8 +372,10 @@ static int remove_client(struct xa_dongle *dongle, u8 wcid)
 	free(client);
 
 	err = xa_mt_remove_client(&dongle->mt, wcid);
-	if (--dongle->client_count == 0 && !dongle->pairing)
+	if (--dongle->client_count == 0 && !dongle->pairing) {
 		set_led(dongle, XA_MT_LED_OFF);
+		dongle->restore_channel_at = xa_now_ms();
+	}
 	return err;
 }
 
