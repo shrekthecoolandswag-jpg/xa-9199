@@ -2070,6 +2070,14 @@ BODY u32 XaThreadC(void *context)
 		unsigned int attempts = 0;
 		for (unsigned int attempt = 0; attempt < 120; attempt++) {
 			attempts++;
+			/* Intro-time scanning can precede the adapter's port status becoming
+			 * visible. Retry idle scans instead of treating the first empty scan
+			 * as proof that no boot device needs claiming. */
+			if (attempt && (attempt % 4) == 0 && (!g_usb.node || g_usb.gone)) {
+				for (u32 c = 0; c < 4; c++)
+					g_boot_rescan_attempted[c] = 0;
+				BARRIER();
+			}
 			g_boot_rescan_done = 0;
 			g_boot_rescan_busy = 0;
 			BARRIER();
@@ -2078,16 +2086,19 @@ BODY u32 XaThreadC(void *context)
 				wait_ms(10);
 			BARRIER();
 			if (!g_boot_rescan_done) {
-				xa_log("usb: boot rescan DPC did not complete\n");
+				xa_log("usb: boot rescan DPC did not complete\\n");
 				break;
 			}
-			if (!g_boot_rescan_busy)
+			if (g_usb.node && !g_usb.gone)
 				break;
+			/* Keep retrying for up to 30 seconds even if a scan is idle:
+			 * during intro, the USB port may become visible after this driver. */
 			if (attempt != 119)
 				wait_ms(250);
 		}
-		xa_log("trace: boot USB rescan attempts=%u elapsed=%u ms done=%u busy=%u\n",
-		       attempts, (u32)(xa_now_ms() - stage), g_boot_rescan_done, g_boot_rescan_busy);
+		xa_log("trace: boot USB rescan attempts=%u elapsed=%u ms done=%u busy=%u node=%08x gone=%u\\n",
+		       attempts, (u32)(xa_now_ms() - stage), g_boot_rescan_done,
+		       g_boot_rescan_busy, (u32)g_usb.node, g_usb.gone);
 	}
 	xa_log("xa: waiting for an adapter\n");
 
