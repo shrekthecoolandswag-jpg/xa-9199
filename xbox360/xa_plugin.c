@@ -276,6 +276,7 @@ static volatile u32 g_wow_ready;
 static volatile u32 g_xinput_ready;
 static u8 *g_driver_kthread;
 static void prepare_remote_wake(void);
+static bool dashboard_is_ready(void);
 
 /* Power-down callbacks only publish a flag. The normal driver thread owns
  * all USB and radio operations; callback context does no I/O or waiting. */
