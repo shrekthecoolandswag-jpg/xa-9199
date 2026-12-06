@@ -38,6 +38,7 @@
     NV64_THUNK XaInDone, XaInDoneC
     NV64_THUNK XaCloseDone, XaCloseDoneC
     NV64_THUNK XaThread, XaThreadC
+    NV64_THUNK XaDashboardWaitThread, XaDashboardWaitThreadC
     NV64_THUNK XaCallDpc, XaCallDpcC
 
 # XInput hooks (xinput_360.c): kernel and XAM jump here from the hooked functions

@@ -462,6 +462,9 @@ void xa_xinput_release(void)
 
 int xa_xinput_bind(int slot)
 {
+	/* XInput may become available just before its worker thread starts. */
+	for (int i = 0; i < 50 && !xam_running; i++)
+		xa_sleep_ms(10);
 	if (!pXamUserBind || !xam_request(REQ_BIND, slot)) {
 		xa_log("xinput: pad %d not bound (XAM thread not ready)\n", slot);
 		return -1;
@@ -491,7 +494,13 @@ static void do_bind(int slot)
 		xa_log("xinput: pad %d not bound: hooks are off at this stage\n", slot);
 		return;
 	}
-	memset(p, 0, sizeof(*p));
+	{
+		struct xinput_gamepad saved_state = p->state;
+		u64 saved_guide_down_ms = p->guide_down_ms;
+		memset(p, 0, sizeof(*p));
+		p->state = saved_state; /* input may have arrived during the console intro */
+		p->guide_down_ms = saved_guide_down_ms;
+	}
 	p->context = CONTEXT_BASE + slot;
 	pXamUserBind(CONTROLLER_ID_BASE + slot, p->context, 0, 0, &user);
 	p->user_index = user == 0xff ? 0 : user;
@@ -508,13 +517,8 @@ static void do_unbind(int slot)
 
 void xa_xinput_notify(int msg)
 {
-	bool queued;
-	xa_log("trace: notify request msg=%d valid=%u xam_running=%u\n",
-	       msg, msg >= 0 && msg < XA_NOTIFY_COUNT, xam_running);
-	queued = msg >= 0 && msg < XA_NOTIFY_COUNT && xam_request(REQ_NOTIFY, msg);
-	xa_log("trace: notify request result msg=%d queued=%u\n", msg, queued);
-	if (msg >= 0 && msg < XA_NOTIFY_COUNT && !queued)
-		xa_log("xinput: notification %d not queued\n", msg);
+	/* XNotifyQueueUI can race the dashboard UI heap during early boot on 9199. */
+	xa_log("xinput: notification %d suppressed (startup UI disabled)\n", msg);
 }
 
 static void do_notify(int msg)
@@ -568,8 +572,7 @@ HOOK u32 XaXamThreadC(void *context)
 		return 0;
 	}
 	xam_running = 1;
-	xa_log("xinput: XAM thread running, XNotifyQueueUI %08x\n", (u32)pXNotifyQueueUI);
-	show_notify(XA_NOTIFY_STARTING);
+	xa_log("xinput: XAM thread running; startup notifications disabled\n");
 	while (!xam_stop) {
 		while (xam_tail != xam_head) {
 			u32 r = xam_queue[xam_tail % XAM_QUEUE];
@@ -605,8 +608,6 @@ void xa_xinput_update(int slot, const struct gip_gamepad_state *s)
 	u16 b = s->buttons;
 	u16 x = 0;
 
-	if (!p->active)
-		return;
 	if (b & GIP_GP_BTN_A) x |= XI_A;
 	if (b & GIP_GP_BTN_B) x |= XI_B;
 	if (b & GIP_GP_BTN_X) x |= XI_X;
@@ -641,7 +642,7 @@ void xa_xinput_update(int slot, const struct gip_gamepad_state *s)
 		u64 held = xa_now_ms() - p->guide_down_ms;
 
 		p->guide_down_ms = 0;
-		if (held < GUIDE_LONG_PRESS_MS && xa_guide && pGuideCallback &&
+		if (p->active && held < GUIDE_LONG_PRESS_MS && xa_guide && pGuideCallback &&
 		    xa_now_ms() - p->guide_sent_ms >= GUIDE_DEBOUNCE_MS) {
 			p->guide_sent_ms = xa_now_ms();
 			xa_log("xinput: pad %d guide\n", slot);
