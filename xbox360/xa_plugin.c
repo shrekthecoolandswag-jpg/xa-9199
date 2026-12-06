@@ -1641,6 +1641,16 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		g_xa.state = XA_FAILED;
 		return;
 	}
+	/* Enable USB remote wake while the adapter is fully operational. The USB
+	 * feature remains set until reset/re-enumeration, so shutdown does not need
+	 * descriptor reads or control transfers in its sub-second window. */
+	stage_started = xa_now_ms();
+	arm_adapter_remote_wake(&g_usb);
+	xa_log("trace: startup USB remote-wake setup elapsed=%u ms armed=%u\n",
+	       (u32)(xa_now_ms() - stage_started), g_remote_wake_armed);
+	if (!g_remote_wake_armed)
+		xa_log("wake: USB remote wake unavailable; normal controller operation continues\n");
+
 	g_xa.state = XA_RUNNING;
 	xa_log("trace: state -> XA_RUNNING total_since_run_adapter=%u ms\n", (u32)(xa_now_ms() - run_started));
 	xa_log("xa: radio up, waiting for controllers\n");
@@ -1807,13 +1817,10 @@ static void prepare_remote_wake(void)
 		return;
 	}
 
-	/* Arm device-side USB remote wake, then suspend the verified EHCI port. */
-	stage_started = xa_now_ms();
-	arm_adapter_remote_wake(&g_usb);
-	xa_log("trace: wake device remote-wake arm elapsed=%u ms armed=%u\n",
-	       (u32)(xa_now_ms() - stage_started), g_remote_wake_armed);
+	/* USB remote wake was enabled and verified during adapter startup. Do not
+	 * issue control transfers now: retail shutdown may finish in under a second. */
 	if (!g_remote_wake_armed) {
-		xa_log("wake: USB remote-wake enable failed; allowing ordinary power-down\n");
+		xa_log("wake: USB remote wake was not armed during startup; cannot suspend adapter\n");
 		xa_flush_log();
 		return;
 	}
