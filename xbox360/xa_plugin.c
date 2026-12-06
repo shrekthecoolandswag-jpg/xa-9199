@@ -111,9 +111,10 @@ struct ldr_entry {
 /* at boot the drives or XAM may not be ready the moment launch.xex loads us */
 #define BOOT_RETRY_MS 30000
 #define ORD_XamIsCurrentTitleDash 462
-#define ORD_HalInitiateShutdown 360
 #define ORD_HalReturnToFirmware 40
 #define ORD_HalIsExecutingPowerDownDpc 615
+#define ORD_HalRegisterPowerDownCallback 637
+#define ORD_HalRegisterXamPowerDownCallback 701
 #define DASHBOARD_SETTLE_MS 1500
 
 /* after the firmware starts, how long the 360 gets to notice the chip re-enumerating */
@@ -127,7 +128,6 @@ void XaRemoveDevice(void *node);
 long XaCloseDone(struct usbd_transfer *t, long status);
 u32 XaThread(void *context);
 void XaHalReturnToFirmwareHook(u32 routine);
-void XaHalInitiateShutdownHook(void);
 /* HAL detour entry: preserve the kernel's 64-bit nonvolatile register values. */
 __asm__(
 	".text\n"
@@ -267,14 +267,36 @@ static int g_adapter; /* index in adapters[] of the one being taken; set on Usbd
 
 /* 9199 power-off hook. All USB and radio operations remain on the driver thread. */
 static struct detour d_hal_return;
-static struct detour d_hal_initiate;
 static u32 (*pHalIsExecutingPowerDownDpc)(void);
 static volatile u32 g_shutdown_requested;
+static volatile u32 g_shutdown_callback_mask;
 static volatile u32 g_shutdown_thread_quiesced;
 static volatile u32 g_remote_wake_armed;
 static volatile u32 g_wow_ready;
 static u8 *g_driver_kthread;
 static void prepare_remote_wake(void);
+
+/* Power-down callbacks only publish a flag. The normal driver thread owns
+ * all USB and radio operations; callback context does no I/O or waiting. */
+static void request_shutdown_from_callback(u32 source)
+{
+	if (g_xa.state != XA_RUNNING || !g_usb.node || g_usb.gone || g_usb.broken ||
+	    g_adapter < 0 || adapters[g_adapter].pid != 0x02E6)
+		return;
+	g_shutdown_callback_mask |= source;
+	BARRIER();
+	g_shutdown_requested = 1;
+	BARRIER();
+}
+BODY void XaHalPowerDownCallback(void)
+{
+	request_shutdown_from_callback(1);
+}
+BODY void XaHalXamPowerDownCallback(void)
+{
+	request_shutdown_from_callback(2);
+}
+
 static struct {
 	u8 *data;
 	u32 len;
@@ -1553,6 +1575,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	       g_usb.generation, (u32)g_usb.open_status[0], (u32)g_usb.open_status[1],
 	       (u32)g_usb.open_status[2], (u32)g_usb.open_status[3]);
 	g_shutdown_thread_quiesced = 0;
+	g_shutdown_requested = 0;
+	g_shutdown_callback_mask = 0;
 	BARRIER();
 	g_usb.suspending = 0;
 	g_remote_wake_armed = 0;
@@ -1664,6 +1688,7 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
 	       !g_usb.suspending && !g_usb.reset_pending && !g_release) {
 		if (g_shutdown_requested) {
+			xa_log("wake: driver thread received power-down callback mask=%u\n", g_shutdown_callback_mask);
 			prepare_remote_wake();
 			g_shutdown_thread_quiesced = 1;
 			BARRIER();
@@ -1862,18 +1887,21 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 			reason = "USB adapter unavailable";
 		else if (g_adapter < 0 || adapters[g_adapter].pid != 0x02E6)
 			reason = "adapter is not original 02e6";
-		else if (g_shutdown_requested)
-			reason = "shutdown handoff already requested";
 
 		xa_log("wake: HalReturnToFirmware(5) entered (%s)\n",
 		       reason ? reason : "accepted");
 		if (!reason) {
-			g_shutdown_thread_quiesced = 0;
-			g_wow_ready = 0;
-			BARRIER();
-			xa_log("wake: requesting driver-thread suspend preparation\n");
-			g_shutdown_requested = 1;
-			BARRIER();
+			if (!g_shutdown_requested) {
+				g_shutdown_thread_quiesced = 0;
+				g_wow_ready = 0;
+				BARRIER();
+				xa_log("wake: requesting driver-thread suspend preparation\n");
+				g_shutdown_requested = 1;
+				BARRIER();
+			} else {
+				xa_log("wake: power-down callback already requested preparation mask=%u quiesced=%u wow_ready=%u\n",
+				       g_shutdown_callback_mask, g_shutdown_thread_quiesced, g_wow_ready);
+			}
 			{
 				u64 wait_started = xa_now_ms();
 				for (u32 ms = 0; ms < 4500 && !g_shutdown_thread_quiesced; ms++)
@@ -1894,20 +1922,6 @@ BODY void XaHalReturnToFirmwareHookC(u32 routine)
 
 	((void (*)(u32))d_hal_return.trampoline)(routine);
 }
-/* Observe the early shutdown request independently of the final power-down call.
- * Diagnostic only: this hook never changes shutdown state or delays the caller. */
-BODY void XaHalInitiateShutdownHookC(void)
-{
-	u64 started = xa_now_ms();
-
-	xa_log("wake: HalInitiateShutdown entered state=%u pid=%04x thread=%08x\n",
-	       g_xa.state, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
-	       (u32)current_kthread());
-	((void (*)(void))d_hal_initiate.trampoline)();
-	xa_log("trace: HalInitiateShutdown returned elapsed=%u ms\n",
-	       (u32)(xa_now_ms() - started));
-}
-
 static void raise_priority(void)
 {
 	u8 *kt = current_kthread();
@@ -2165,18 +2179,24 @@ static void start(void)
 	    !resolve(krnl, ORD_UsbdRemoveDeviceComplete, &usbd.remove_device_complete))
 		goto failed;
 
-	/* Ordinal 360 is HalInitiateShutdown on 9199. Observe it independently so the log
-	 * distinguishes an early shutdown request from the later routine-5 power-down path. */
+	/* Register the Xbox 360 HAL and XAM power-down callbacks. Their callbacks
+	 * only set a flag; the driver thread performs the USB/radio operations. */
 	{
-		void *hal_initiate = NULL;
-		XexGetProcedureAddress(krnl, ORD_HalInitiateShutdown, &hal_initiate);
-		if (hal_initiate) {
-			int hook_err = detour_install(&d_hal_initiate, "HalInitiateShutdown",
-						      hal_initiate, (void *)XaHalInitiateShutdownHook);
-			xa_log("wake: HalInitiateShutdown observer %s (address=%08x result=%d)\n",
-			       hook_err ? "not installed" : "installed", (u32)hal_initiate, hook_err);
+		void *register_fn = NULL;
+		XexGetProcedureAddress(krnl, ORD_HalRegisterPowerDownCallback, &register_fn);
+		if (register_fn) {
+			((void (*)(void *))register_fn)((void *)XaHalPowerDownCallback);
+			xa_log("wake: HalRegisterPowerDownCallback ordinal 637 registered\n");
 		} else {
-			xa_log("wake: HalInitiateShutdown ordinal 360 unavailable\n");
+			xa_log("wake: HalRegisterPowerDownCallback ordinal 637 unavailable\n");
+		}
+		register_fn = NULL;
+		XexGetProcedureAddress(krnl, ORD_HalRegisterXamPowerDownCallback, &register_fn);
+		if (register_fn) {
+			((void (*)(void *))register_fn)((void *)XaHalXamPowerDownCallback);
+			xa_log("wake: HalRegisterXamPowerDownCallback ordinal 701 registered\n");
+		} else {
+			xa_log("wake: HalRegisterXamPowerDownCallback ordinal 701 unavailable\n");
 		}
 	}
 
