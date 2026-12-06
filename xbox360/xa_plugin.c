@@ -2072,12 +2072,8 @@ BODY u32 XaThreadC(void *context)
 			attempts++;
 			/* Intro-time scanning can precede the adapter's port status becoming
 			 * visible. Retry idle scans instead of treating the first empty scan
-			 * as proof that no boot device needs claiming. */
-			if (attempt && (attempt % 4) == 0 && (!g_usb.node || g_usb.gone)) {
-				for (u32 c = 0; c < 4; c++)
-					g_boot_rescan_attempted[c] = 0;
-				BARRIER();
-			}
+			 * as proof that no boot device needs claiming. Keep the per-port
+			 * attempted mask intact to avoid duplicate native port events. */
 			g_boot_rescan_done = 0;
 			g_boot_rescan_busy = 0;
 			BARRIER();
