@@ -1896,8 +1896,12 @@ static void prepare_remote_wake(void)
 /* Log routine-5 hook entry and the reason it is accepted or rejected. */
 BODY void XaHalReturnToFirmwareHookC(u32 routine)
 {
-	if (routine != 5)
-		xa_log("wake: HalReturnToFirmware(%u) observed (not routine 5)\n", routine);
+	xa_log("wake: HalReturnToFirmware ENTER routine=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x driver_thread=%08x current_thread=%08x requested=%u callback_mask=%u quiesced=%u wow_ready=%u\\n",
+	       routine, g_xa.state, (u32)g_usb.node, g_usb.gone, g_usb.broken,
+	       g_adapter, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
+	       (u32)g_driver_kthread, (u32)current_kthread(),
+	       g_shutdown_requested, g_shutdown_callback_mask,
+	       g_shutdown_thread_quiesced, g_wow_ready);
 	if (routine == 5) {
 		const char *reason = NULL;
 
@@ -2211,16 +2215,20 @@ static void start(void)
 		void *register_fn = NULL;
 		XexGetProcedureAddress(krnl, ORD_HalRegisterPowerDownCallback, &register_fn);
 		if (register_fn) {
+			xa_log("wake: registering HAL callback export=%08x callback=%08x\\n",
+			       (u32)register_fn, (u32)XaHalPowerDownCallback);
 			((void (*)(void *))register_fn)((void *)XaHalPowerDownCallback);
-			xa_log("wake: HalRegisterPowerDownCallback ordinal 637 registered\n");
+			xa_log("wake: HAL callback registration call returned; API provides no status\\n");
 		} else {
 			xa_log("wake: HalRegisterPowerDownCallback ordinal 637 unavailable\n");
 		}
 		register_fn = NULL;
 		XexGetProcedureAddress(krnl, ORD_HalRegisterXamPowerDownCallback, &register_fn);
 		if (register_fn) {
+			xa_log("wake: registering XAM callback export=%08x callback=%08x\\n",
+			       (u32)register_fn, (u32)XaHalXamPowerDownCallback);
 			((void (*)(void *))register_fn)((void *)XaHalXamPowerDownCallback);
-			xa_log("wake: HalRegisterXamPowerDownCallback ordinal 701 registered\n");
+			xa_log("wake: XAM callback registration call returned; API provides no status\\n");
 		} else {
 			xa_log("wake: HalRegisterXamPowerDownCallback ordinal 701 unavailable\n");
 		}
