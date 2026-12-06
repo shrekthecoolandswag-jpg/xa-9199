@@ -1348,7 +1348,6 @@ static void do_unload(void)
 	xa_xinput_shutdown();        /* removes the kernel/XAM hooks after a quiesce */
 	xa_sleep_ms(150);
 	detour_remove(&d_hal_return);
-	detour_remove(&d_hal_initiate);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	if (g_usb.node)              /* re-enumerate the adapter so it isn't left claimed by us */
@@ -1375,7 +1374,6 @@ static void do_release(void)
 	xa_xinput_release();         /* pads unbound in XAM, then the hooks removed */
 	xa_sleep_ms(150);
 	detour_remove(&d_hal_return);
-	detour_remove(&d_hal_initiate);
 	xa_usbd_run(unlink_driver, NULL);
 	wait_ms(50);
 	g_usb.gone = 1;              /* stop IN re-queue; the next build's reset removes us */
