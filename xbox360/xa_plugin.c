@@ -280,20 +280,42 @@ static void prepare_remote_wake(void);
  * all USB and radio operations; callback context does no I/O or waiting. */
 static void request_shutdown_from_callback(u32 source)
 {
-	if (g_xa.state != XA_RUNNING || !g_usb.node || g_usb.gone || g_usb.broken ||
-	    g_adapter < 0 || adapters[g_adapter].pid != 0x02E6)
+	const char *reject = NULL;
+	u32 pid = g_adapter >= 0 ? adapters[g_adapter].pid : 0;
+	xa_log("wake: callback ENTER source=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x requested=%u mask=%u\\n",
+	       source, g_xa.state, (u32)g_usb.node, g_usb.gone, g_usb.broken,
+	       g_adapter, pid, g_shutdown_requested, g_shutdown_callback_mask);
+	if (g_xa.state != XA_RUNNING)
+		reject = "driver-not-running";
+	else if (!g_usb.node)
+		reject = "no-usb-node";
+	else if (g_usb.gone)
+		reject = "usb-gone";
+	else if (g_usb.broken)
+		reject = "usb-broken";
+	else if (g_adapter < 0)
+		reject = "no-adapter-index";
+	else if (pid != 0x02E6)
+		reject = "not-original-02e6";
+	if (reject) {
+		xa_log("wake: callback REJECT source=%u reason=%s\\n", source, reject);
 		return;
+	}
 	g_shutdown_callback_mask |= source;
 	BARRIER();
 	g_shutdown_requested = 1;
 	BARRIER();
+	xa_log("wake: callback ACCEPT source=%u new_mask=%u requested=%u\\n",
+	       source, g_shutdown_callback_mask, g_shutdown_requested);
 }
 BODY void XaHalPowerDownCallback(void)
 {
+	xa_log("wake: HalPowerDownCallback INVOKED\\n");
 	request_shutdown_from_callback(1);
 }
 BODY void XaHalXamPowerDownCallback(void)
 {
+	xa_log("wake: HalXamPowerDownCallback INVOKED\\n");
 	request_shutdown_from_callback(2);
 }
 
@@ -1713,14 +1735,20 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_sleep_ms(2);
 	}
 	if (g_shutdown_requested) {
-		xa_log("trace: run_adapter EXIT reason=shutdown-request elapsed=%u ms\n", (u32)(xa_now_ms() - run_started));
+		xa_log("wake: run_adapter reached EXIT with shutdown request; preparing here mask=%u\\n",
+		       g_shutdown_callback_mask);
+		prepare_remote_wake();
 		g_shutdown_thread_quiesced = 1;
 		BARRIER();
+		xa_log("wake: exit-path preparation returned quiesced=%u wow_ready=%u\\n",
+		       g_shutdown_thread_quiesced, g_wow_ready);
+		xa_flush_log();
 		return;
 	}
-	xa_log("trace: run_adapter EXIT gone=%u broken=%u resetting=%u suspending=%u reset_pending=%u release=%u elapsed=%u ms\n",
+	xa_log("trace: run_adapter EXIT without shutdown request gone=%u broken=%u resetting=%u suspending=%u reset_pending=%u release=%u node=%08x adapter=%d pid=%04x elapsed=%u ms\\n",
 	       g_usb.gone, g_usb.broken, g_usb.resetting, g_usb.suspending, g_usb.reset_pending,
-	       g_release, (u32)(xa_now_ms() - run_started));
+	       g_release, (u32)g_usb.node, g_adapter,
+	       g_adapter >= 0 ? adapters[g_adapter].pid : 0, (u32)(xa_now_ms() - run_started));
 	xa_usb_out_async(0); /* back to synchronous for any teardown / next bring-up */
 	if (g_usb.broken)
 		xa_log("xa: a USB transfer timed out; waiting for the adapter to be re-plugged\n");
