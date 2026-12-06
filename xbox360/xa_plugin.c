@@ -273,6 +273,7 @@ static volatile u32 g_shutdown_callback_mask;
 static volatile u32 g_shutdown_thread_quiesced;
 static volatile u32 g_remote_wake_armed;
 static volatile u32 g_wow_ready;
+static volatile u32 g_xinput_ready;
 static u8 *g_driver_kthread;
 static void prepare_remote_wake(void);
 
@@ -1064,7 +1065,10 @@ static void pad_ready(struct gip_client *gc)
 		p->connected = 1;
 		gc->user = p;
 		xa_log("pad %d: ready (client %d)\n", i, gc->xc->wcid);
-		xa_xinput_bind(i);
+		if (g_xinput_ready)
+			xa_xinput_bind(i);
+		else
+			xa_log("pad %d: XInput bind deferred until dashboard is ready\n", i);
 		return;
 	}
 	xa_log("pad: client %d ready, but all 4 pads are taken\n", gc->xc->wcid);
@@ -1101,7 +1105,8 @@ static void pad_gone(struct gip_client *gc)
 
 	if (p) {
 		xa_log("pad %d: off\n", (int)(p - g_xa.pads));
-		xa_xinput_unbind((int)(p - g_xa.pads));
+		if (g_xinput_ready)
+			xa_xinput_unbind((int)(p - g_xa.pads));
 		p->connected = 0;
 		gc->user = NULL;
 	}
@@ -1698,15 +1703,40 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 	g_xa.state = XA_RUNNING;
 	xa_log("trace: state -> XA_RUNNING total_since_run_adapter=%u ms\n", (u32)(xa_now_ms() - run_started));
 	xa_log("xa: radio up, waiting for controllers\n");
-	stage_started = xa_now_ms();
-	xa_log("trace: READY notification request BEGIN msg=%d\n", XA_NOTIFY_READY);
-	xa_xinput_notify(XA_NOTIFY_READY);
-	xa_log("trace: READY notification request RETURN elapsed=%u ms\n", (u32)(xa_now_ms() - stage_started));
 	xa_usb_out_async(1); /* steady state: never block the loop on an OUT */
 	xa_log("trace: async OUT enabled; adapter startup complete total=%u ms\n", (u32)(xa_now_ms() - run_started));
 
-	while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
-	       !g_usb.suspending && !g_usb.reset_pending && !g_release) {
+	{
+		u64 dashboard_seen = 0, next_dashboard_check = 0, next_xinput_attempt = 0;
+		while (!g_usb.gone && !g_usb.broken && !g_usb.resetting &&
+		       !g_usb.suspending && !g_usb.reset_pending && !g_release) {
+			u64 now = xa_now_ms();
+			if (!g_xinput_ready && now >= next_dashboard_check) {
+				next_dashboard_check = now + 250;
+				if (dashboard_is_ready()) {
+					if (!dashboard_seen) {
+						dashboard_seen = now;
+						xa_log("xa: dashboard signal seen while radio is running\n");
+					}
+					if (now - dashboard_seen >= DASHBOARD_SETTLE_MS &&
+					    now >= next_xinput_attempt) {
+						int xerr = xa_xinput_init();
+						next_xinput_attempt = now + (xerr == -XA_ENODEV ? 250 : 1000);
+						xa_log("trace: deferred XInput init result=%d elapsed_since_dashboard=%u ms\n",
+						       xerr, (u32)(now - dashboard_seen));
+						if (!xerr) {
+							g_xinput_ready = 1;
+						BARRIER();
+						for (int slot = 0; slot < 4; slot++)
+							if (g_xa.pads[slot].connected)
+								xa_xinput_bind(slot);
+						xa_log("xa: XInput ready; existing controller connections bound\n");
+						}
+					}
+				} else {
+					dashboard_seen = 0;
+				}
+			}
 		if (g_shutdown_requested) {
 			xa_log("wake: driver thread received power-down callback mask=%u\n", g_shutdown_callback_mask);
 			prepare_remote_wake();
@@ -1732,7 +1762,8 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 			gip_poll(gc);
 		}
 		service_commands();
-		xa_sleep_ms(2);
+			xa_sleep_ms(2);
+		}
 	}
 	if (g_shutdown_requested) {
 		xa_log("wake: run_adapter reached EXIT with shutdown request; preparing here mask=%u\n",
@@ -1962,32 +1993,18 @@ static void raise_priority(void)
 	       kt[KTHREAD_PRIORITY_MAX]);
 }
 
-/* XAM export 462 reports whether the current title is the dashboard. This replaces
- * a blind 30-second delay. XNotify is unsafe while the dashboard UI heap is coming up,
- * so allow a short settling period after the dashboard state becomes active. */
-static bool wait_for_dashboard(void)
+/* XAM export 462 is polled while the adapter radio is already running. Keep all
+ * XAM-dependent XInput hooks out of the intro, but do not block USB/radio startup on it. */
+static bool dashboard_is_ready(void)
 {
 	typedef u32 (*is_current_title_dash_t)(void);
 	HANDLE xam;
 	void *fn = 0;
 
-	for (unsigned int ms = 0; ms < BOOT_RETRY_MS; ms += 250) {
-		if (XexGetModuleHandle("xam.xex", &xam) >= 0) {
-			fn = 0;
-			XexGetProcedureAddress(xam, ORD_XamIsCurrentTitleDash, &fn);
-			if (fn && ((is_current_title_dash_t)fn)()) {
-				xa_log("xa: dashboard detected; settling for %u ms\n", DASHBOARD_SETTLE_MS);
-				flush_log(true);
-				wait_ms(DASHBOARD_SETTLE_MS);
-				return true;
-			}
-		}
-		wait_ms(250);
-	}
-	/* Keep the old 30-second safety fallback for unusual/custom dashboard setups. */
-	xa_log("xa: dashboard signal not seen within %u ms; using fallback\n", BOOT_RETRY_MS);
-	flush_log(true);
-	return false;
+	if (XexGetModuleHandle("xam.xex", &xam) < 0)
+		return false;
+	XexGetProcedureAddress(xam, ORD_XamIsCurrentTitleDash, &fn);
+	return fn && ((is_current_title_dash_t)fn)();
 }
 
 BODY u32 XaThreadC(void *context)
@@ -2005,32 +2022,8 @@ BODY u32 XaThreadC(void *context)
 	if (XA_STAGE < 5)
 		for (;;)
 			wait_ms(1000);
-	/* Use XAM's dashboard-state signal rather than guessing with a fixed delay. */
-	if (XA_STAGE >= 6) {
-		u64 stage = xa_now_ms();
-		xa_log("xa: waiting for dashboard-ready signal\n");
-		flush_log(true);
-		wait_for_dashboard();
-		xa_log("trace: dashboard-ready wait complete elapsed=%u ms\n",
-		       (u32)(xa_now_ms() - stage));
-	}
-	/* as a boot plugin we can be up before XAM or the drives: retry those */
-	{
-		int err, attempts = 0;
-		u64 stage = xa_now_ms();
-
-		for (unsigned int ms = 0;; ms += 250) {
-			attempts++;
-			err = xa_xinput_init();
-			if (err != -XA_ENODEV || ms >= BOOT_RETRY_MS)
-				break;
-			wait_ms(250);
-		}
-		xa_log("xa: xinput setup result %d\n", err);
-		xa_log("trace: XInput init attempts=%d elapsed=%u ms result=%d\n",
-		       attempts, (u32)(xa_now_ms() - stage), err);
-		flush_log(true);
-	}
+	/* Firmware and USB discovery now run during the console intro. XInput hooks are
+	 * installed later from run_adapter(), after XAM reports the dashboard is ready. */
 	{
 		int have_firmware = 0, attempts = 0;
 		u64 stage = xa_now_ms();
@@ -2046,7 +2039,6 @@ BODY u32 XaThreadC(void *context)
 		if (!have_firmware) {
 			xa_log("xa: no firmware found after %u s, giving up\n", BOOT_RETRY_MS / 1000);
 			g_xa.state = XA_NO_FIRMWARE;
-			xa_xinput_notify(XA_NOTIFY_NO_FIRMWARE);
 			for (;;)
 				wait_ms(1000);
 		}
@@ -2123,7 +2115,6 @@ BODY u32 XaThreadC(void *context)
 		} else {
 			xa_log("xa: no %s for this adapter\n", adapters[a].firmware);
 			g_xa.state = XA_NO_FIRMWARE;
-			xa_xinput_notify(adapters[a].no_firmware);
 		}
 
 		if (g_shutdown_requested) {
