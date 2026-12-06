@@ -568,8 +568,7 @@ HOOK u32 XaXamThreadC(void *context)
 		return 0;
 	}
 	xam_running = 1;
-	xa_log("xinput: XAM thread running, XNotifyQueueUI %08x\n", (u32)pXNotifyQueueUI);
-	show_notify(XA_NOTIFY_STARTING);
+	xa_log("xinput: XAM thread running; startup popups disabled\n");
 	while (!xam_stop) {
 		while (xam_tail != xam_head) {
 			u32 r = xam_queue[xam_tail % XAM_QUEUE];
