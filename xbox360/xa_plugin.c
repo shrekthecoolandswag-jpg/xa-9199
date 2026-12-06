@@ -1722,16 +1722,16 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 					if (now - dashboard_seen >= DASHBOARD_SETTLE_MS &&
 					    now >= next_xinput_attempt) {
 						int xerr = xa_xinput_init();
-						next_xinput_attempt = now + (xerr == -XA_ENODEV ? 250 : 1000);
+						next_xinput_attempt = now + 1000;
 						xa_log("trace: deferred XInput init result=%d elapsed_since_dashboard=%u ms\n",
 						       xerr, (u32)(now - dashboard_seen));
 						if (!xerr) {
 							g_xinput_ready = 1;
-						BARRIER();
-						for (int slot = 0; slot < 4; slot++)
-							if (g_xa.pads[slot].connected)
-								xa_xinput_bind(slot);
-						xa_log("xa: XInput ready; existing controller connections bound\n");
+							BARRIER();
+							for (int slot = 0; slot < 4; slot++)
+								if (g_xa.pads[slot].connected)
+									xa_xinput_bind(slot);
+							xa_log("xa: XInput ready; existing controller connections bound\n");
 						}
 					}
 				} else {
