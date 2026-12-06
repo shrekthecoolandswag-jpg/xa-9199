@@ -282,7 +282,7 @@ static void request_shutdown_from_callback(u32 source)
 {
 	const char *reject = NULL;
 	u32 pid = g_adapter >= 0 ? adapters[g_adapter].pid : 0;
-	xa_log("wake: callback ENTER source=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x requested=%u mask=%u\\n",
+	xa_log("wake: callback ENTER source=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x requested=%u mask=%u\n",
 	       source, g_xa.state, (u32)g_usb.node, g_usb.gone, g_usb.broken,
 	       g_adapter, pid, g_shutdown_requested, g_shutdown_callback_mask);
 	if (g_xa.state != XA_RUNNING)
@@ -298,24 +298,24 @@ static void request_shutdown_from_callback(u32 source)
 	else if (pid != 0x02E6)
 		reject = "not-original-02e6";
 	if (reject) {
-		xa_log("wake: callback REJECT source=%u reason=%s\\n", source, reject);
+		xa_log("wake: callback REJECT source=%u reason=%s\n", source, reject);
 		return;
 	}
 	g_shutdown_callback_mask |= source;
 	BARRIER();
 	g_shutdown_requested = 1;
 	BARRIER();
-	xa_log("wake: callback ACCEPT source=%u new_mask=%u requested=%u\\n",
+	xa_log("wake: callback ACCEPT source=%u new_mask=%u requested=%u\n",
 	       source, g_shutdown_callback_mask, g_shutdown_requested);
 }
 BODY void XaHalPowerDownCallback(void)
 {
-	xa_log("wake: HalPowerDownCallback INVOKED\\n");
+	xa_log("wake: HalPowerDownCallback INVOKED\n");
 	request_shutdown_from_callback(1);
 }
 BODY void XaHalXamPowerDownCallback(void)
 {
-	xa_log("wake: HalXamPowerDownCallback INVOKED\\n");
+	xa_log("wake: HalXamPowerDownCallback INVOKED\n");
 	request_shutdown_from_callback(2);
 }
 
@@ -979,7 +979,7 @@ static void rescan_boot_ports(void *arg)
 				}
 			}
 			if (!complete) {
-				xa_log("usb: hub %u record pool has unowned/overlapping entries; skipped\\n", c);
+				xa_log("usb: hub %u record pool has unowned/overlapping entries; skipped\n", c);
 				continue;
 			}
 		}
@@ -1735,17 +1735,17 @@ static void run_adapter(const u8 *fw, u32 fw_len)
 		xa_sleep_ms(2);
 	}
 	if (g_shutdown_requested) {
-		xa_log("wake: run_adapter reached EXIT with shutdown request; preparing here mask=%u\\n",
+		xa_log("wake: run_adapter reached EXIT with shutdown request; preparing here mask=%u\n",
 		       g_shutdown_callback_mask);
 		prepare_remote_wake();
 		g_shutdown_thread_quiesced = 1;
 		BARRIER();
-		xa_log("wake: exit-path preparation returned quiesced=%u wow_ready=%u\\n",
+		xa_log("wake: exit-path preparation returned quiesced=%u wow_ready=%u\n",
 		       g_shutdown_thread_quiesced, g_wow_ready);
 		xa_flush_log();
 		return;
 	}
-	xa_log("trace: run_adapter EXIT without shutdown request gone=%u broken=%u resetting=%u suspending=%u reset_pending=%u release=%u node=%08x adapter=%d pid=%04x elapsed=%u ms\\n",
+	xa_log("trace: run_adapter EXIT without shutdown request gone=%u broken=%u resetting=%u suspending=%u reset_pending=%u release=%u node=%08x adapter=%d pid=%04x elapsed=%u ms\n",
 	       g_usb.gone, g_usb.broken, g_usb.resetting, g_usb.suspending, g_usb.reset_pending,
 	       g_release, (u32)g_usb.node, g_adapter,
 	       g_adapter >= 0 ? adapters[g_adapter].pid : 0, (u32)(xa_now_ms() - run_started));
@@ -1896,7 +1896,7 @@ static void prepare_remote_wake(void)
 /* Log routine-5 hook entry and the reason it is accepted or rejected. */
 BODY void XaHalReturnToFirmwareHookC(u32 routine)
 {
-	xa_log("wake: HalReturnToFirmware ENTER routine=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x driver_thread=%08x current_thread=%08x requested=%u callback_mask=%u quiesced=%u wow_ready=%u\\n",
+	xa_log("wake: HalReturnToFirmware ENTER routine=%u state=%u node=%08x gone=%u broken=%u adapter=%d pid=%04x driver_thread=%08x current_thread=%08x requested=%u callback_mask=%u quiesced=%u wow_ready=%u\n",
 	       routine, g_xa.state, (u32)g_usb.node, g_usb.gone, g_usb.broken,
 	       g_adapter, g_adapter >= 0 ? adapters[g_adapter].pid : 0,
 	       (u32)g_driver_kthread, (u32)current_kthread(),
@@ -2215,20 +2215,20 @@ static void start(void)
 		void *register_fn = NULL;
 		XexGetProcedureAddress(krnl, ORD_HalRegisterPowerDownCallback, &register_fn);
 		if (register_fn) {
-			xa_log("wake: registering HAL callback export=%08x callback=%08x\\n",
+			xa_log("wake: registering HAL callback export=%08x callback=%08x\n",
 			       (u32)register_fn, (u32)XaHalPowerDownCallback);
 			((void (*)(void *))register_fn)((void *)XaHalPowerDownCallback);
-			xa_log("wake: HAL callback registration call returned; API provides no status\\n");
+			xa_log("wake: HAL callback registration call returned; API provides no status\n");
 		} else {
 			xa_log("wake: HalRegisterPowerDownCallback ordinal 637 unavailable\n");
 		}
 		register_fn = NULL;
 		XexGetProcedureAddress(krnl, ORD_HalRegisterXamPowerDownCallback, &register_fn);
 		if (register_fn) {
-			xa_log("wake: registering XAM callback export=%08x callback=%08x\\n",
+			xa_log("wake: registering XAM callback export=%08x callback=%08x\n",
 			       (u32)register_fn, (u32)XaHalXamPowerDownCallback);
 			((void (*)(void *))register_fn)((void *)XaHalXamPowerDownCallback);
-			xa_log("wake: XAM callback registration call returned; API provides no status\\n");
+			xa_log("wake: XAM callback registration call returned; API provides no status\n");
 		} else {
 			xa_log("wake: HalRegisterXamPowerDownCallback ordinal 701 unavailable\n");
 		}
