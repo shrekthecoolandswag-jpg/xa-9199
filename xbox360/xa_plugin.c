@@ -2086,7 +2086,7 @@ BODY u32 XaThreadC(void *context)
 				wait_ms(10);
 			BARRIER();
 			if (!g_boot_rescan_done) {
-				xa_log("usb: boot rescan DPC did not complete\\n");
+				xa_log("usb: boot rescan DPC did not complete\n");
 				break;
 			}
 			if (g_usb.node && !g_usb.gone)
@@ -2096,7 +2096,7 @@ BODY u32 XaThreadC(void *context)
 			if (attempt != 119)
 				wait_ms(250);
 		}
-		xa_log("trace: boot USB rescan attempts=%u elapsed=%u ms done=%u busy=%u node=%08x gone=%u\\n",
+		xa_log("trace: boot USB rescan attempts=%u elapsed=%u ms done=%u busy=%u node=%08x gone=%u\n",
 		       attempts, (u32)(xa_now_ms() - stage), g_boot_rescan_done,
 		       g_boot_rescan_busy, (u32)g_usb.node, g_usb.gone);
 	}
