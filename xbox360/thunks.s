@@ -45,7 +45,6 @@
     NV64_THUNK XaCapsHook, XaCapsHookC
     NV64_THUNK XaSetStateHook, XaSetStateHookC
     NV64_THUNK XaXamThread, XaXamThreadC
-    NV64_THUNK XaHalInitiateShutdownHook, XaHalInitiateShutdownHookC
 
 # xa_kcall9(args, fn): calls kernel function fn with the nine u32 arguments at args.
 # The 360 ABI reads a ninth argument from its 8-byte parameter slot, low word at
