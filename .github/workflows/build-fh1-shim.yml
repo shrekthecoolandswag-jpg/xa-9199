@@ -27,10 +27,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -x /opt/openxechain/sysroot/bin/synthxex-patched ]; then
-            git config --global url."https://github.com/".insteadOf git@github.com:
-            git clone --recursive https://github.com/OpenXeChain/buildscript.git /tmp/oxc-src
-            git clone https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
-            cp -r /tmp/oxc-src/synthxex /tmp/sx
+            git clone --depth 1 https://github.com/OpenXeChain/synthxex.git /tmp/sx
+            git clone --depth 1 https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
             cd /tmp/sx/src
             python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
             cd /tmp/sx

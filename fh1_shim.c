@@ -4,14 +4,7 @@
 #include "xbox360/detour.h"
 
 typedef uint32_t DWORD;
-typedef int32_t  LONG;
-typedef LONG     NTSTATUS;
 typedef void*    HANDLE;
-typedef int      BOOL;
-
-#define TRUE  1
-#define FALSE 0
-#define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
 
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
@@ -88,11 +81,10 @@ static void patch_kernel_version_check(void) {
 
 static void resolve_xam_exports(void) {
     HANDLE xam_mod = NULL;
-    STRING xam_str = { 7, 8, "xam.xex" };
+    ANSI_STRING xam_str = { 7, 8, "xam.xex" };
     if (XexGetModuleHandle(&xam_str, &xam_mod) == STATUS_SUCCESS && xam_mod != NULL) {
         void *p_tid = NULL;
         void *p_ntf = NULL;
-        /* Ordinal 463 = XamGetCurrentTitleId, Ordinal 656 = XNotifyQueueUI */
         if (XexGetProcedureAddress(xam_mod, 463, &p_tid) == STATUS_SUCCESS) {
             fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)p_tid;
         }
@@ -104,26 +96,23 @@ static void resolve_xam_exports(void) {
 
 void Fh1NotifyThreadC(void *param) {
     (void)param;
-    LARGE_INTEGER interval;
-    /* Wait 4 seconds initially for bootanim to finish */
-    interval.QuadPart = -40000000LL;
-    KeDelayExecutionThread(0, 0, &interval);
+    int64_t interval = -40000000LL;
+    KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
 
     resolve_xam_exports();
 
-    /* Poll every 500ms until NXE dashboard (0xFFFE07D1) is active */
     if (fn_XamGetCurrentTitleId) {
-        interval.QuadPart = -5000000LL;
+        interval = -5000000LL;
         for (int i = 0; i < 40; i++) {
             if (fn_XamGetCurrentTitleId() == 0xFFFE07D1) {
                 break;
             }
-            KeDelayExecutionThread(0, 0, &interval);
+            KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
         }
     }
 
-    interval.QuadPart = -20000000LL;
-    KeDelayExecutionThread(0, 0, &interval);
+    interval = -20000000LL;
+    KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
 
     patch_kernel_version_check();
     detour_install(&d_getproc, "XexGetProcedureAddress", (void *)ADDR_XEX_GET_PROC_ADDR, (const void *)Fh1GetProcHook);
@@ -139,7 +128,7 @@ void Fh1NotifyThreadC(void *param) {
 
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
-    if (reason == 1) { /* DLL_PROCESS_ATTACH */
+    if (reason == 1) {
         HANDLE hThread = NULL;
         DWORD threadId = 0;
         ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void *)Fh1NotifyThread, NULL, 0);
