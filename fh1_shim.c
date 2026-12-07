@@ -6,11 +6,18 @@
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
 extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
-extern uint32_t Fh1SysUpdateHook(void *r3, void *r4, void *r5);
+extern uint32_t Fh1SysUpdHook(void *r3, void *r4, void *r5);
 extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
+
+/* Generated stub pointer tables from fh1_stubs.s */
+extern uint32_t g_krnl_stub_table[1200];
+extern uint32_t g_xam_stub_table[1500];
 
 /* Standard Xbox 360 kernel ordinals */
 #define ORD_HalSendSMCMessage        41
+#define ORD_NtClose                  146
+#define ORD_NtCreateFile             152
+#define ORD_NtWriteFile              216
 #define ORD_XboxKrnlVersion          344
 #define ORD_XexGetModuleHandle       405
 #define ORD_XexGetProcedureAddress   407
@@ -19,11 +26,11 @@ extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 #define ORD_XamGetCurrentTitleId     463
 #define ORD_XNotifyQueueUI           656
 
-/* 9199 XAM $SystemUpdate check & update dialog addresses (verified from Build #8) */
-#define ADDR_XAM_SYSUPDATE_CHECK     0x8191F498
-#define ADDR_XAM_UPDATE_DIALOG       0x818F8EE8
+/* 9199 XAM update-check addresses from Build #8 */
+#define ADDR_9199_XAM_SYSUPDATE_CHECK 0x8191F498
+#define ADDR_9199_XAM_UPDATE_DIALOG   0x818F8EE8
 
-/* Non-system user/title thread on hw thread 4 (from xinput_360.c) */
+/* Non-system user/title thread on hw thread 4 */
 #define XAM_THREAD_FLAGS (0x2u | (1u << 4) << 24)
 
 /* Explicitly initialized globals so .bss size is strictly 0 */
@@ -31,10 +38,34 @@ static struct detour d_getproc    = {0};
 static struct detour d_sysupd     = {0};
 static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
+static volatile uint32_t g_xam_base = 0;
 
-/* Pre-allocated static export expansion tables in .data (up to 2048 ordinals each) */
-static uint32_t g_krnl_eat[2048] = {1};
-static uint32_t g_xam_eat[2048]  = {1};
+static uint32_t g_krnl_eat[1200] = {1};
+static uint32_t g_xam_eat[1500]  = {1};
+
+/* Live trace ring buffer in RAM (magic "FH1L") + flushed periodically to Hdd:\fh1_log.txt */
+struct fh1_call_entry {
+    uint32_t seq;
+    uint32_t mod;   /* 1 = xboxkrnl.exe, 2 = xam.xex, 3 = XexGetProcAddr */
+    uint32_t ord;
+    uint32_t lr;
+    uint32_t r3;
+    uint32_t r4;
+    uint32_t r5;
+    uint32_t tid;
+};
+
+#define LOG_CAP 256
+struct fh1_log_buf {
+    uint32_t magic;       /* 0x4648314C = "FH1L" */
+    volatile uint32_t count;
+    volatile uint32_t flushed;
+    uint32_t krnl_orig_max;
+    uint32_t xam_orig_max;
+    struct fh1_call_entry entries[LOG_CAP];
+};
+
+__attribute__((used)) struct fh1_log_buf g_fh1_log = { 0x4648314C, 0, 0, 0, 0, {{0}} };
 
 typedef void (*pfnHalSendSMCMessage)(void *in_buf, void *out_buf);
 typedef uint32_t (*pfnXamGetCurrentTitleId)(void);
@@ -44,15 +75,6 @@ static pfnHalSendSMCMessage    fn_HalSendSMCMessage    = (pfnHalSendSMCMessage)0
 static pfnXamGetCurrentTitleId fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)0;
 static pfnXNotifyQueueUI       fn_XNotifyQueueUI       = (pfnXNotifyQueueUI)0;
 
-/* Safe stub for missing post-9199 ordinals: returns 0 (STATUS_SUCCESS) */
-static NTSTATUS __attribute__((naked)) stub_missing_ordinal(void) {
-    __asm__ volatile (
-        "li 3, 0\n\t"
-        "blr\n\t"
-    );
-}
-
-/* Flush data and instruction caches for a patched PowerPC instruction word */
 static inline void flush_icache_word(volatile uint32_t *addr) {
     __asm__ volatile (
         "dcbst 0, %0\n\t"
@@ -63,7 +85,33 @@ static inline void flush_icache_word(volatile uint32_t *addr) {
     );
 }
 
-/* Hook on REAL 9199 XexGetProcedureAddress: catches dynamic lookups when game titles run */
+/* Called from fh1_stub_common whenever ANY missing post-9199 ordinal is invoked */
+void fh1_record_call(uint32_t mod, uint32_t ord, uint32_t lr, uint32_t r3, uint32_t r4, uint32_t r5) {
+    uint32_t idx = g_fh1_log.count;
+    if (idx < LOG_CAP) {
+        g_fh1_log.entries[idx].seq = idx + 1;
+        g_fh1_log.entries[idx].mod = mod;
+        g_fh1_log.entries[idx].ord = ord;
+        g_fh1_log.entries[idx].lr  = lr;
+        g_fh1_log.entries[idx].r3  = r3;
+        g_fh1_log.entries[idx].r4  = r4;
+        g_fh1_log.entries[idx].r5  = r5;
+        g_fh1_log.entries[idx].tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
+        __asm__ volatile ("lwsync" ::: "memory");
+        g_fh1_log.count = idx + 1;
+    }
+}
+
+uint32_t Fh1SysUpdHookC(void *r3, void *r4, void *r5) {
+    (void)r3; (void)r4; (void)r5;
+    return 0;
+}
+
+uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
+    (void)r3; (void)r4; (void)r5;
+    return 0;
+}
+
 NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     typedef NTSTATUS (*t_fn)(HMODULE, uint32_t, void **);
     t_fn orig = (t_fn)d_getproc.trampoline;
@@ -71,11 +119,19 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
 
     if (g_dash_ready && fn_XamGetCurrentTitleId) {
         uint32_t tid = fn_XamGetCurrentTitleId();
-        /* Only shim game titles (never dash.xex 0xFFFE07D1 or bootanim 0xFFFE07D2) */
         if (tid != 0 && tid != 0xFFFE07D1 && tid != 0xFFFE07D2) {
             if (status != 0 || (out_addr && *out_addr == NULL)) {
+                uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
+                uint32_t mod_id = (mbase == 0x80040000) ? 1 : ((mbase == g_xam_base) ? 2 : 3);
+                fh1_record_call(mod_id | 0x100, ordinal, 0, mbase, 0, 0);
                 if (out_addr) {
-                    *out_addr = (void *)stub_missing_ordinal;
+                    if (mod_id == 1 && ordinal < 1200) {
+                        *out_addr = (void *)g_krnl_stub_table[ordinal];
+                    } else if (mod_id == 2 && ordinal < 1500) {
+                        *out_addr = (void *)g_xam_stub_table[ordinal];
+                    } else {
+                        *out_addr = (void *)g_krnl_stub_table[0];
+                    }
                 }
                 return 0;
             }
@@ -84,26 +140,10 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     return status;
 }
 
-/* Suppress XAM $SystemUpdate check (from Build #8) */
-uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
-    (void)r3; (void)r4; (void)r5;
-    return 0;
-}
-
-/* Suppress XAM update prompt dialog (from Build #8) */
-uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
-    (void)r3; (void)r4; (void)r5;
-    return 0;
-}
-
-/* Scan a memory range in RAM for every occurrence of STATUS_REVISION_MISMATCH (0xC0000059)
- * loaded into r3 (`lis r3, -0x4000` followed within 4 words by `ori r3, r3, 0x0059`)
- * and patch it to `li r3, 0` (STATUS_SUCCESS) */
 static int patch_revision_mismatch_in_range(uint32_t start_addr, uint32_t end_addr) {
     int patched = 0;
     volatile uint32_t *p = (volatile uint32_t *)start_addr;
     volatile uint32_t *end = (volatile uint32_t *)end_addr;
-
     while (p + 4 < end) {
         if (p[0] == 0x3C60C000u) {
             for (int k = 1; k <= 4; k++) {
@@ -120,13 +160,10 @@ static int patch_revision_mismatch_in_range(uint32_t start_addr, uint32_t end_ad
     return patched;
 }
 
-/* Scan a memory range in RAM for immediate comparisons against 9199 (0x23EF)
- * and bump 0x23EF -> 0x4497 (17559) */
 static int bump_9199_version_immediates(uint32_t start_addr, uint32_t end_addr) {
     int patched = 0;
     volatile uint32_t *p = (volatile uint32_t *)start_addr;
     volatile uint32_t *end = (volatile uint32_t *)end_addr;
-
     while (p < end) {
         uint32_t insn = *p;
         if ((insn & 0xFFFFu) == 0x23EFu) {
@@ -142,9 +179,7 @@ static int bump_9199_version_immediates(uint32_t start_addr, uint32_t end_addr) 
     return patched;
 }
 
-/* Expand a loaded PE module's Export Address Table (EAT) in RAM up to new_max_ordinals,
- * pointing every missing post-9199 slot to stub_missing_ordinal so static XEX imports resolve! */
-static int expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t new_max_ordinals) {
+static uint32_t expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t *stub_table, uint32_t new_max_ordinals) {
     if (!image_base) return 0;
     volatile uint8_t *base = (volatile uint8_t *)image_base;
     if (base[0] != 'M' || base[1] != 'Z') return 0;
@@ -160,16 +195,15 @@ static int expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t ne
     uint32_t num_funcs = exp_dir[5];
     uint32_t eat_rva   = exp_dir[7];
 
-    if (num_funcs == 0 || num_funcs >= new_max_ordinals) return 0;
+    if (num_funcs == 0 || num_funcs >= new_max_ordinals) return num_funcs;
 
     volatile uint32_t *old_eat = (volatile uint32_t *)(base + eat_rva);
-    uint32_t stub_rva = (uint32_t)stub_missing_ordinal - image_base;
 
     for (uint32_t i = 0; i < num_funcs; i++) {
         new_eat[i] = old_eat[i];
     }
     for (uint32_t i = num_funcs; i < new_max_ordinals; i++) {
-        new_eat[i] = stub_rva;
+        new_eat[i] = stub_table[i] - image_base;
     }
 
     for (uint32_t off = 0; off < new_max_ordinals * 4; off += 128) {
@@ -186,10 +220,9 @@ static int expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t ne
         "isync\n\t"
         : : "r"(exp_dir) : "memory"
     );
-    return 1;
+    return num_funcs;
 }
 
-/* Spoof exported XboxKrnlVersion in RAM from 9199 to 17559 */
 static void spoof_kernel_version(HMODULE krnl) {
     void *p_ver = 0;
     XexGetProcedureAddress(krnl, ORD_XboxKrnlVersion, &p_ver);
@@ -202,16 +235,94 @@ static void spoof_kernel_version(HMODULE krnl) {
     }
 }
 
-/* Visual confirmation on Ring of Light LEDs (4 red LED flash) */
 static void flash_rol_confirm(void) {
     if (!fn_HalSendSMCMessage) return;
     uint8_t cmd[16] = { 0x99, 0x01, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     fn_HalSendSMCMessage(cmd, NULL);
 }
 
+/* Format helper without libc/float */
+static char *put_str(char *p, const char *s) {
+    while (*s) *p++ = *s++;
+    return p;
+}
+static char *put_hex(char *p, uint32_t v) {
+    static const char hex[] = "0123456789ABCDEF";
+    for (int i = 28; i >= 0; i -= 4) *p++ = hex[(v >> i) & 0xF];
+    return p;
+}
+static char *put_dec(char *p, uint32_t v) {
+    char tmp[12];
+    int n = 0;
+    if (v == 0) { *p++ = '0'; return p; }
+    while (v) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; }
+    while (n--) *p++ = tmp[n];
+    return p;
+}
+
+/* Flush recorded ordinal trace to Hdd:\fh1_log.txt from background thread */
+static void flush_log_to_hdd(void) {
+    uint32_t cur = g_fh1_log.count;
+    uint32_t fl  = g_fh1_log.flushed;
+    if (cur <= fl) return;
+
+    static char text_buf[16384] = {0};
+    char *p = text_buf;
+    char *end = text_buf + sizeof(text_buf) - 128;
+
+    if (fl == 0) {
+        p = put_str(p, "=== FH1 9199->17559 Ordinal Trace (krnl_max=");
+        p = put_dec(p, g_fh1_log.krnl_orig_max);
+        p = put_str(p, ", xam_max=");
+        p = put_dec(p, g_fh1_log.xam_orig_max);
+        p = put_str(p, ") ===\r\n");
+    }
+
+    for (uint32_t i = fl; i < cur && p < end; i++) {
+        struct fh1_call_entry *e = &g_fh1_log.entries[i];
+        p = put_str(p, "#");
+        p = put_dec(p, e->seq);
+        p = put_str(p, " tid=");
+        p = put_hex(p, e->tid);
+        uint32_t m = e->mod & 0xFF;
+        if (e->mod & 0x100) p = put_str(p, " [GetProc] ");
+        else                p = put_str(p, " [CALL]    ");
+        if (m == 1)      p = put_str(p, "krnl ord=");
+        else if (m == 2) p = put_str(p, "xam  ord=");
+        else             p = put_str(p, "oth  ord=");
+        p = put_dec(p, e->ord);
+        p = put_str(p, " lr=");
+        p = put_hex(p, e->lr);
+        p = put_str(p, " r3=");
+        p = put_hex(p, e->r3);
+        p = put_str(p, " r4=");
+        p = put_hex(p, e->r4);
+        p = put_str(p, " r5=");
+        p = put_hex(p, e->r5);
+        p = put_str(p, "\r\n");
+        fl = i + 1;
+    }
+
+    static const char path[] = "\\Device\\Harddisk0\\Partition1\\fh1_log.txt";
+    ANSI_STRING as = { sizeof(path) - 1, sizeof(path), (char *)path };
+    OBJECT_ATTRIBUTES oa = { 0 };
+    oa.ObjectName = &as;
+    oa.Attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
+
+    IO_STATUS_BLOCK iosb = { 0 };
+    HANDLE hFile = NULL;
+    /* FILE_OPEN_IF (3), FILE_SYNCHRONOUS_IO_NONALERT (0x20), FILE_APPEND_DATA (4) */
+    NTSTATUS st = NtCreateFile(&hFile, 0x00100004, &oa, &iosb, NULL, 0x80, 3, 3, 0x20);
+    if (st == 0 && hFile) {
+        NtWriteFile(hFile, NULL, NULL, NULL, &iosb, text_buf, (uint32_t)(p - text_buf), NULL);
+        NtClose(hFile);
+        g_fh1_log.flushed = fl;
+    }
+}
+
 void Fh1NotifyThreadC(void *param) {
     (void)param;
-    int64_t interval = -40000000LL; /* 4.0s initial boot delay */
+    int64_t interval = -40000000LL;
     KeDelayExecutionThread(0, 0, &interval);
 
     HMODULE krnl = 0;
@@ -236,49 +347,39 @@ void Fh1NotifyThreadC(void *param) {
         fn_XNotifyQueueUI       = (pfnXNotifyQueueUI)p_ntf;
     }
 
-    /* Wait until 9199 NXE dashboard (0xFFFE07D1) is active */
     if (fn_XamGetCurrentTitleId) {
         interval = -5000000LL;
         for (int i = 0; i < 40; i++) {
-            if (fn_XamGetCurrentTitleId() == 0xFFFE07D1) {
-                break;
-            }
+            if (fn_XamGetCurrentTitleId() == 0xFFFE07D1) break;
             KeDelayExecutionThread(0, 0, &interval);
         }
     }
 
-    interval = -20000000LL; /* 2.0s settle */
+    interval = -20000000LL;
     KeDelayExecutionThread(0, 0, &interval);
 
-    /* 1. Spoof exported XboxKrnlVersion 9199 -> 17559 */
-    if (krnl) {
-        spoof_kernel_version(krnl);
-    }
+    if (krnl) spoof_kernel_version(krnl);
 
-    /* 2. Dynamic pattern scan in xboxkrnl.exe (0x80040000 - 0x80150000) */
     patch_revision_mismatch_in_range(0x80040000, 0x80150000);
     bump_9199_version_immediates(0x80040000, 0x80150000);
 
-    /* 3. Expand live PE Export Address Table for xboxkrnl.exe */
-    expand_module_eat(0x80040000, g_krnl_eat, 1200);
+    g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
-    /* 4. Patch XAM in RAM + expand XAM EAT */
     if (xam) {
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
         uint32_t xam_size = *(volatile uint32_t *)((uint8_t *)xam + 0x20);
+        g_xam_base = xam_base;
         if ((xam_base & 0xFF000000) == 0x81000000) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
             bump_9199_version_immediates(xam_base, xam_base + xam_size);
-            expand_module_eat(xam_base, g_xam_eat, 1500);
+            g_fh1_log.xam_orig_max = expand_module_eat(xam_base, g_xam_eat, g_xam_stub_table, 1500);
         }
     }
 
-    /* 5. Install Build #8's XAM $SystemUpdate check & update dialog hooks */
-    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
-    detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
+    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdHook);
+    detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
 
-    /* 6. Hook REAL 9199 XexGetProcedureAddress */
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
@@ -287,11 +388,13 @@ void Fh1NotifyThreadC(void *param) {
     }
 
     g_dash_ready = 1;
-
-    /* 7. Visual confirmation via 4-LED Ring of Light flash + toast */
     flash_rol_confirm();
-    if (fn_XNotifyQueueUI) {
-        fn_XNotifyQueueUI(14, 0xFF, 1, L"9199->17559 Combined Shim Active", 0);
+
+    /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
+    interval = -20000000LL;
+    for (;;) {
+        KeDelayExecutionThread(0, 0, &interval);
+        flush_log_to_hdd();
     }
 }
 

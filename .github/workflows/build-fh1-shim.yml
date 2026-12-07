@@ -10,60 +10,56 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libxml2 python3-yaml
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Restore OpenXeChain sysroot cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache@v4
         with:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Build synthxex-patched, fh1_9199_shim.xex, and fh1_loader.xex
+      - name: Ensure libxml2.so.2 and synthxex-patched exist
         run: |
-          set -euo pipefail
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libxml2.so.2 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libxml2
+          fi
           if [ ! -x /opt/openxechain/sysroot/bin/synthxex-patched ]; then
-            git init /tmp/sx
-            git -C /tmp/sx remote add origin https://github.com/OpenXeChain/synthxex.git
-            git -C /tmp/sx fetch --depth 1 origin 48d1453a55468aa2f8a211db0b20edd594ef5be3
-            git -C /tmp/sx checkout -q FETCH_HEAD
-            git clone --depth 1 https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
+            git config --global url."https://github.com/".insteadOf git@github.com:
+            mkdir -p /tmp/sx && cd /tmp/sx
+            git init -q
+            git remote add origin https://github.com/OpenXeChain/synthxex.git
+            git fetch -q --depth 1 origin 48d1453a55468aa2f8a211db0b20edd594ef5be3
+            git checkout -q FETCH_HEAD
+            git clone -q --depth 1 https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
             cd /tmp/sx/src
             python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
             cd /tmp/sx
             gcc -O2 -DSYNTHXEX_VERSION='"1.0"' -Iinclude $(find src include -name '*.c') -o /opt/openxechain/sysroot/bin/synthxex-patched
           fi
 
-          cd "$GITHUB_WORKSPACE"
+      - name: Build fh1_9199_shim.xex at 0x91580000 with full ordinal tracer
+        run: |
+          set -euo pipefail
           TC=/opt/openxechain/sysroot
           unset C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
-          mkdir -p out_fh1
+          mkdir -p out
 
-          # 1. Build resident system DLL at 0x92000000 (matching build.sh XA_SLOT=1)
+          python3 gen_stubs.py
+
           $TC/bin/clang -O2 -Wall -Wno-unused-parameter \
             -fno-zero-initialized-in-bss -msoft-float \
-            -Icore -Ixbox360 \
             -Wl,/entry:DllMain,/align:0x1000,/base:0x91580000 \
-            fh1_thunks.s fh1_shim.c xbox360/detour.c \
-            -o out_fh1/fh1_9199_shim.exe
+            fh1_thunks.s fh1_stubs.s fh1_shim.c xbox360/detour.c \
+            -o out/fh1_9199_shim.exe
 
-          $TC/bin/synthxex-patched -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
-          python3 xbox360/check_xex.py --no-fp "$TC/bin/llvm-objdump" out_fh1/fh1_9199_shim.exe out_fh1/fh1_9199_shim.xex
+          $TC/bin/synthxex-patched -i out/fh1_9199_shim.exe -o out/fh1_9199_shim.xex -t sysdll >/dev/null
+          python3 xbox360/check_xex.py --no-fp "$TC/bin/llvm-objdump" out/fh1_9199_shim.exe out/fh1_9199_shim.xex
+          ls -lh out/fh1_9199_shim.xex
 
-          # 2. Build safe runtime loader title (launch from XeXMenu/Aurora - ZERO launch.ini E71 risk!)
-          $TC/bin/clang -O2 xbox360/loader.c -Wl,/entry:stage_entry \
-            -DPLUGIN_NAME="\"fh1_9199_shim.xex\"" \
-            -DPLUGIN_PATH="\"\\\\Device\\\\Harddisk0\\\\Partition1\\\\fh1_9199_shim.xex\"" \
-            -o out_fh1/fh1_loader.exe
-          $TC/bin/synthxex -i out_fh1/fh1_loader.exe -o out_fh1/fh1_loader.xex -t title >/dev/null
-          python3 xbox360/check_xex.py out_fh1/fh1_loader.exe out_fh1/fh1_loader.xex
-
-      - name: Upload fh1_9199_shim and fh1_loader artifacts
+      - name: Upload fh1_9199_shim.xex artifact
         uses: actions/upload-artifact@v4
         with:
           name: fh1_9199_shim
-          path: out_fh1/*.xex
+          path: out/fh1_9199_shim.xex
