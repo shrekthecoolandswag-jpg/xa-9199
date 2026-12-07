@@ -1,47 +1,42 @@
 #include <stdint.h>
 #include <stddef.h>
-#include "detour.h"
+#include <xecore/xboxkrnl.h>
+#include "xbox360/detour.h"
 
 typedef uint32_t DWORD;
 typedef int32_t  LONG;
 typedef LONG     NTSTATUS;
 typedef void*    HANDLE;
+typedef int      BOOL;
 
+#define TRUE  1
+#define FALSE 0
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
 
-extern NTSTATUS ExCreateThread(
-    HANDLE* pHandle,
-    DWORD   dwStackSize,
-    DWORD*  lpThreadId,
-    void*   apiThreadStartup,
-    void*   lpStartAddress,
-    void*   lpParameter,
-    DWORD   dwCreationFlags
-);
-extern void XNotifyQueueUI(DWORD dwType, DWORD dwUserIndex, DWORD dwPriority, const wchar_t* pwszStringParam, uint64_t qwParam);
-extern void Sleep(DWORD dwMilliseconds);
-extern uint32_t XamGetCurrentTitleId(void);
+/* NV64_THUNK wrappers from fh1_thunks.s */
+extern void Fh1NotifyThread(void *param);
+extern NTSTATUS Fh1GetProcHook(HANDLE module, DWORD ordinal, void **out_addr);
+extern DWORD Fh1SysUpdateHook(void *r3, void *r4, void *r5);
+extern DWORD Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
-extern void Fh1GetProcHook(void);
-extern void Fh1SysUpdateHook(void);
-extern void Fh1UpdateDialogHook(void);
-extern void Fh1NotifyThread(void);
-
+/* 9199 Kernel & XAM target addresses */
 #define ADDR_KRNL_VERSION_MISMATCH  0x80076DBC
 #define ADDR_XEX_GET_PROC_ADDR      0x80078008
 #define ADDR_XAM_SYSUPDATE_CHECK    0x8191F498
 #define ADDR_XAM_UPDATE_DIALOG      0x818F8EE8
 
-#define DASH_TITLE_ID               0xFFFE07D1
+/* All globals explicitly initialized so .bss size is strictly 0 */
+static struct detour d_getproc    = {0};
+static struct detour d_sysupdate  = {0};
+static struct detour d_updatedlg  = {0};
+static volatile int  g_dash_ready = 0;
 
-static struct detour d_getproc = {0};
-static struct detour d_sysupd  = {0};
-static struct detour d_upddlg  = {0};
-static int g_initialized = 0;
+/* Dynamically resolved XAM functions (zero XAM PE imports!) */
+typedef DWORD (*pfnXamGetCurrentTitleId)(void);
+typedef void  (*pfnXNotifyQueueUI)(DWORD dwType, DWORD dwUserIndex, DWORD dwPriority, const wchar_t *pwszStringParam, uint64_t qwParam);
 
-void xa_log(const char *fmt, ...) {
-    (void)fmt;
-}
+static pfnXamGetCurrentTitleId fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)0;
+static pfnXNotifyQueueUI       fn_XNotifyQueueUI       = (pfnXNotifyQueueUI)0;
 
 static NTSTATUS __attribute__((naked)) stub_missing_ordinal(void) {
     __asm__ volatile (
@@ -50,37 +45,37 @@ static NTSTATUS __attribute__((naked)) stub_missing_ordinal(void) {
     );
 }
 
-NTSTATUS Fh1GetProcHookC(HANDLE module, DWORD ordinal, void** out_addr) {
-    typedef NTSTATUS (*fn_t)(HANDLE, DWORD, void**);
-    fn_t orig = (fn_t)(void*)d_getproc.trampoline;
+NTSTATUS Fh1GetProcHookC(HANDLE module, DWORD ordinal, void **out_addr) {
+    typedef NTSTATUS (*t_fn)(HANDLE, DWORD, void **);
+    t_fn orig = (t_fn)d_getproc.trampoline;
     NTSTATUS status = orig(module, ordinal, out_addr);
 
-    /* Never stub missing ordinals for system/dashboard modules during boot!
-       Only return fallback stubs when an actual game title is running. */
-    uint32_t tid = XamGetCurrentTitleId();
-    if (tid != 0 && tid != DASH_TITLE_ID) {
-        if (status != STATUS_SUCCESS || (out_addr && *out_addr == NULL)) {
-            if (out_addr) {
-                *out_addr = (void*)stub_missing_ordinal;
+    if (g_dash_ready && fn_XamGetCurrentTitleId) {
+        DWORD tid = fn_XamGetCurrentTitleId();
+        if (tid != 0 && tid != 0xFFFE07D1 && tid != 0xFFFE07D2) {
+            if (status != STATUS_SUCCESS || (out_addr && *out_addr == NULL)) {
+                if (out_addr) {
+                    *out_addr = (void *)stub_missing_ordinal;
+                }
+                return STATUS_SUCCESS;
             }
-            return STATUS_SUCCESS;
         }
     }
     return status;
 }
 
-DWORD Fh1SysUpdateHookC(void* r3, void* r4, void* r5) {
+DWORD Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
 
-DWORD Fh1UpdateDialogHookC(void* r3, void* r4, void* r5) {
+DWORD Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
 
 static void patch_kernel_version_check(void) {
-    volatile uint32_t* addr = (volatile uint32_t*)ADDR_KRNL_VERSION_MISMATCH;
+    volatile uint32_t *addr = (volatile uint32_t *)ADDR_KRNL_VERSION_MISMATCH;
     *addr = 0x38600000; /* li r3, 0 */
     __asm__ volatile (
         "dcbst 0, %0\n\t"
@@ -91,31 +86,67 @@ static void patch_kernel_version_check(void) {
     );
 }
 
-DWORD Fh1NotifyThreadC(void* param) {
-    (void)param;
-    /* Wait until the boot intro finishes and the 9199 NXE dashboard is active */
-    while (XamGetCurrentTitleId() != DASH_TITLE_ID) {
-        Sleep(500);
+static void resolve_xam_exports(void) {
+    HANDLE xam_mod = NULL;
+    STRING xam_str = { 7, 8, "xam.xex" };
+    if (XexGetModuleHandle(&xam_str, &xam_mod) == STATUS_SUCCESS && xam_mod != NULL) {
+        void *p_tid = NULL;
+        void *p_ntf = NULL;
+        /* Ordinal 463 = XamGetCurrentTitleId, Ordinal 656 = XNotifyQueueUI */
+        if (XexGetProcedureAddress(xam_mod, 463, &p_tid) == STATUS_SUCCESS) {
+            fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)p_tid;
+        }
+        if (XexGetProcedureAddress(xam_mod, 656, &p_ntf) == STATUS_SUCCESS) {
+            fn_XNotifyQueueUI = (pfnXNotifyQueueUI)p_ntf;
+        }
     }
-    Sleep(2500);
-
-    /* Install hooks only AFTER the dashboard has booted cleanly */
-    patch_kernel_version_check();
-    detour_install(&d_getproc, "XexGetProc", (void*)ADDR_XEX_GET_PROC_ADDR, (void*)Fh1GetProcHook);
-    detour_install(&d_sysupd,  "SysUpdate",  (void*)ADDR_XAM_SYSUPDATE_CHECK, (void*)Fh1SysUpdateHook);
-    detour_install(&d_upddlg,  "UpdateDlg",  (void*)ADDR_XAM_UPDATE_DIALOG, (void*)Fh1UpdateDialogHook);
-
-    XNotifyQueueUI(14, 0xFF, 1, L"FH1 9199 Shim Loaded", 0);
-    return 0;
 }
 
-int DllMainC(void* hModule, DWORD ul_reason_for_call, void* lpReserved) {
-    (void)hModule; (void)lpReserved;
-    if (ul_reason_for_call == 1 && !g_initialized) {
-        g_initialized = 1;
+void Fh1NotifyThreadC(void *param) {
+    (void)param;
+    LARGE_INTEGER interval;
+    /* Wait 4 seconds initially for bootanim to finish */
+    interval.QuadPart = -40000000LL;
+    KeDelayExecutionThread(0, 0, &interval);
+
+    resolve_xam_exports();
+
+    /* Poll every 500ms until NXE dashboard (0xFFFE07D1) is active */
+    if (fn_XamGetCurrentTitleId) {
+        interval.QuadPart = -5000000LL;
+        for (int i = 0; i < 40; i++) {
+            if (fn_XamGetCurrentTitleId() == 0xFFFE07D1) {
+                break;
+            }
+            KeDelayExecutionThread(0, 0, &interval);
+        }
+    }
+
+    interval.QuadPart = -20000000LL;
+    KeDelayExecutionThread(0, 0, &interval);
+
+    patch_kernel_version_check();
+    detour_install(&d_getproc, "XexGetProcedureAddress", (void *)ADDR_XEX_GET_PROC_ADDR, (const void *)Fh1GetProcHook);
+    detour_install(&d_sysupdate, "XamSysUpdateCheck", (void *)ADDR_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
+    detour_install(&d_updatedlg, "XamUpdateDialog", (void *)ADDR_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
+
+    g_dash_ready = 1;
+
+    if (fn_XNotifyQueueUI) {
+        fn_XNotifyQueueUI(14, 0xFF, 1, L"FH1 9199 Shim Loaded", 0);
+    }
+}
+
+int DllMainC(void *hinst, u32 reason, void *reserved) {
+    (void)hinst; (void)reserved;
+    if (reason == 1) { /* DLL_PROCESS_ATTACH */
         HANDLE hThread = NULL;
         DWORD threadId = 0;
-        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void*)Fh1NotifyThread, NULL, 0);
+        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void *)Fh1NotifyThread, NULL, 0);
     }
     return 1;
+}
+
+void xa_log(const char *fmt, ...) {
+    (void)fmt;
 }
