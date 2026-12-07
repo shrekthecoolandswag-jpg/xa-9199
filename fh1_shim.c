@@ -436,8 +436,9 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
-    /* Hook ONLY XamUpdateDialog (0x818F8EE8), leaving 0x8191F498 untouched so XeXMenu still launches cleanly */
-    detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_9199_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
+    /* Now that xa_trampolines is fixed, hook XamSysUpdateCheck (0x8191F498) -> 0 ("no update required") */
+    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
+    detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
 
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
