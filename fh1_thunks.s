@@ -72,5 +72,3 @@ xa_kcall9:
     .text
     .globl xa_trampolines
     .p2align 4
-xa_trampolines:
-    .space 8 * 30 * 4
