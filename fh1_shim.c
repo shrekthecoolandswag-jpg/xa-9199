@@ -407,15 +407,6 @@ void Fh1NotifyThreadC(void *param) {
     /* removed blind kernel scan */
     /* removed blind kernel bump */
 
-    if (krnl) {
-        void *p399 = 0, *p400 = 0, *p401 = 0;
-        XexGetProcedureAddress(krnl, 399, &p399); /* XMACreateContext */
-        XexGetProcedureAddress(krnl, 400, &p400); /* XMAInitializeContext */
-        XexGetProcedureAddress(krnl, 401, &p401); /* XMADestroyContext */
-        if (p399) g_krnl_stub_table[799 - 1] = g_krnl_stub_table[788 - 1] = g_krnl_stub_table[784 - 1] = (uint32_t)p399;
-        if (p400) g_krnl_stub_table[803 - 1] = g_krnl_stub_table[789 - 1] = g_krnl_stub_table[785 - 1] = (uint32_t)p400;
-        if (p401) g_krnl_stub_table[804 - 1] = g_krnl_stub_table[792 - 1] = g_krnl_stub_table[786 - 1] = (uint32_t)p401;
-    }
     g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
     if (xam) {
