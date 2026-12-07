@@ -47,7 +47,7 @@ jobs:
           $TC/bin/clang -O2 -Wall -Wno-unused-parameter \
             -fno-zero-initialized-in-bss -msoft-float \
             -Icore -Ixbox360 \
-            -Wl,/entry:DllMain,/align:0x1000,/base:0x92000000 \
+            -Wl,/entry:DllMain,/align:0x1000,/base:0x91580000 \
             fh1_thunks.s fh1_shim.c xbox360/detour.c \
             -o out_fh1/fh1_9199_shim.exe
 

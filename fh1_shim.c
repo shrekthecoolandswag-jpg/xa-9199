@@ -21,9 +21,9 @@ static struct detour d_sysupdate  = {0};
 static struct detour d_updatedlg  = {0};
 static volatile int  g_dash_ready = 0;
 
-/* Dynamically resolved XAM functions (just like loader.c resolves XAM ordinals!) */
+/* Exact XNotifyQueueUI ABI from docs/INTERNALS.md: 3rd param declared 32-bit so text lands in r6! */
 typedef uint32_t (*pfnXamGetCurrentTitleId)(void);
-typedef void     (*pfnXNotifyQueueUI)(uint32_t dwType, uint32_t dwUserIndex, uint32_t dwPriority, const wchar_t *pwszStringParam, uint64_t qwParam);
+typedef void     (*pfnXNotifyQueueUI)(uint32_t dwType, uint32_t dwUserIndex, uint32_t dwPriority, const wchar_t *pwszStringParam, uint32_t qwParam);
 
 static pfnXamGetCurrentTitleId fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)0;
 static pfnXNotifyQueueUI       fn_XNotifyQueueUI       = (pfnXNotifyQueueUI)0;
@@ -126,7 +126,8 @@ int DllMainC(void *hinst, u32 reason, void *reserved) {
     if (reason == 1) {
         HANDLE hThread = NULL;
         uint32_t threadId = 0;
-        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void *)Fh1NotifyThread, NULL, 0);
+        /* Exact affinity mask from docs/INTERNALS.md: top byte (0x04000000 = hw thread 2) required for DLL system threads! */
+        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void *)Fh1NotifyThread, NULL, 0x04000002);
     }
     return 1;
 }
