@@ -417,6 +417,9 @@ void Fh1NotifyThreadC(void *param) {
 
     /* keep xboxkrnl .text untouched so XeXMenu and XexLoadExecutable work normally */
 
+    if (krnl) {
+        *(volatile uint32_t *)((uint8_t *)krnl + 0x20) = 0x20000000u;
+    }
     g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
     if (xam) {
@@ -427,6 +430,7 @@ void Fh1NotifyThreadC(void *param) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
             bump_9199_version_immediates(xam_base, xam_base + xam_size);
+            *(volatile uint32_t *)((uint8_t *)xam + 0x20) = 0x20000000u;
             g_fh1_log.xam_orig_max = expand_module_eat(xam_base, g_xam_eat, g_xam_stub_table, 2500);
         }
     }
