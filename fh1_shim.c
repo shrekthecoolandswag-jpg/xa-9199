@@ -6,7 +6,7 @@
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
 extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
-extern uint32_t Fh1SysUpdHook(void *r3, void *r4, void *r5);
+extern uint32_t Fh1SysUpdateHook(void *r3, void *r4, void *r5);
 extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
 /* Generated stub pointer tables from fh1_stubs.s */
@@ -102,7 +102,7 @@ void fh1_record_call(uint32_t mod, uint32_t ord, uint32_t lr, uint32_t r3, uint3
     }
 }
 
-uint32_t Fh1SysUpdHookC(void *r3, void *r4, void *r5) {
+uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
@@ -377,7 +377,7 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
-    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdHook);
+    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
     detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
 
     if (krnl) {
