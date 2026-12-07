@@ -261,9 +261,49 @@ static char *put_dec(char *p, uint32_t v) {
 }
 
 /* Flush recorded ordinal trace to Hdd:\fh1_log.txt from background thread */
-static void flush_log_to_hdd(void)
-{
-    if (g_fh1_log.written == 0) return;
+static void flush_log_to_hdd(void) {
+    uint32_t cur = g_fh1_log.count;
+    uint32_t fl  = g_fh1_log.flushed;
+    if (cur <= fl) return;
+
+    static char text_buf[16384] = {0};
+    char *p = text_buf;
+    char *end = text_buf + sizeof(text_buf) - 128;
+
+    if (fl == 0) {
+        p = put_str(p, "=== FH1 9199->17559 Ordinal Trace (krnl_max=");
+        p = put_dec(p, g_fh1_log.krnl_orig_max);
+        p = put_str(p, ", xam_max=");
+        p = put_dec(p, g_fh1_log.xam_orig_max);
+        p = put_str(p, ") ===\r\n");
+    }
+
+    for (uint32_t i = fl; i < cur && p < end; i++) {
+        struct fh1_call_entry *e = &g_fh1_log.entries[i];
+        p = put_str(p, "#");
+        p = put_dec(p, e->seq);
+        p = put_str(p, " tid=");
+        p = put_hex(p, e->tid);
+        uint32_t m = e->mod & 0xFF;
+        if (e->mod & 0x100) p = put_str(p, " [GetProc] ");
+        else                p = put_str(p, " [CALL]    ");
+        if (m == 1)      p = put_str(p, "krnl ord=");
+        else if (m == 2) p = put_str(p, "xam  ord=");
+        else             p = put_str(p, "oth  ord=");
+        p = put_dec(p, e->ord);
+        p = put_str(p, " lr=");
+        p = put_hex(p, e->lr);
+        p = put_str(p, " r3=");
+        p = put_hex(p, e->r3);
+        p = put_str(p, " r4=");
+        p = put_hex(p, e->r4);
+        p = put_str(p, " r5=");
+        p = put_hex(p, e->r5);
+        p = put_str(p, "\r\n");
+        fl = i + 1;
+    }
+
+    static const char path[] = "\\Device\\Harddisk0\\Partition1\\fh1_log.txt";
     const char *paths[4] = {
         "\\Device\\Mass0\\fh1_log.txt",
         "\\Device\\Mass1\\fh1_log.txt",
@@ -275,13 +315,11 @@ static void flush_log_to_hdd(void)
         const char *path = paths[i];
         uint16_t len = (uint16_t)__builtin_strlen(path);
         ANSI_STRING as = { len, (uint16_t)(len + 1), (char *)path };
-        OBJECT_ATTRIBUTES oa = { NULL, &as, 0x40 };
+        OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 0, 0x60) == 0 && fh) {
-            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, g_fh1_log.text, g_fh1_log.written, NULL) == 0) {
-                wrote_any = 1;
-            }
+            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, buf, pos, NULL) == 0) wrote_any = 1;
             NtClose(fh);
         }
     }
