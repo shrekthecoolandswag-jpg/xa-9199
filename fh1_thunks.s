@@ -67,8 +67,4 @@ xa_kcall9:
     addi 1, 1, 112
     blr
 
-# detour trampolines (detour.c): 8 x 30 words, written at run time. In .text because
-# code in data pages doesn't run on the 360.
-    .text
-    .globl xa_trampolines
-    .p2align 4
+
