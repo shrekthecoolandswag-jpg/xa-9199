@@ -438,7 +438,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        flush_log_to_hdd(); /* initial dashboard log v2 */
+        /* no USB file I/O */ /* initial dashboard log v2 */
     uint32_t last_tid = 0xFFFE07D1;
     while (1) {
         int64_t wait_iv = -20000000LL;
@@ -448,7 +448,7 @@ void Fh1NotifyThreadC(void *param) {
             last_tid = cur_tid;
             wait_iv = -80000000LL;
             KeDelayExecutionThread(0, 0, &wait_iv);
-            flush_log_to_hdd();
+            /* no USB file I/O */
         }
     }
 }
