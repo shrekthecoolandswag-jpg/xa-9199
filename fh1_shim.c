@@ -262,9 +262,8 @@ static char *put_dec(char *p, uint32_t v) {
 
 /* Flush recorded ordinal trace to Hdd:\fh1_log.txt from background thread */
 static void flush_log_to_hdd(void) {
-    uint32_t cur = g_fh1_log.count;
-    uint32_t fl  = g_fh1_log.flushed;
-    if (cur <= fl) return;
+    /* always flush heartbeat + entries */
+
 
     static char text_buf[16384] = {0};
     char *p = text_buf;
