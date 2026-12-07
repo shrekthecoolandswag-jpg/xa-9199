@@ -113,31 +113,33 @@ uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
 }
 
 NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
-    typedef NTSTATUS (*t_fn)(HMODULE, uint32_t, void **);
-    t_fn orig = (t_fn)d_getproc.trampoline;
-    NTSTATUS status = orig(module, ordinal, out_addr);
-
-    if (g_dash_ready && fn_XamGetCurrentTitleId) {
-        uint32_t tid = fn_XamGetCurrentTitleId();
-        if (tid != 0 && tid != 0xFFFE07D1 && tid != 0xFFFE07D2) {
-            if (status != 0 || (out_addr && *out_addr == NULL)) {
-                uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
-                uint32_t mod_id = (mbase == 0x80040000) ? 1 : ((mbase == g_xam_base) ? 2 : 3);
-                fh1_record_call(mod_id | 0x100, ordinal, 0, mbase, 0, 0);
-                if (out_addr) {
-                    if (mod_id == 1 && ordinal < 1200) {
-                        *out_addr = (void *)g_krnl_stub_table[ordinal];
-                    } else if (mod_id == 2 && ordinal < 2500) {
-                        *out_addr = (void *)g_xam_stub_table[ordinal];
-                    } else {
-                        *out_addr = (void *)g_krnl_stub_table[0];
-                    }
-                }
-                return 0;
-            }
-        }
+    typedef NTSTATUS (*fn_getproc_t)(HMODULE, uint32_t, void **);
+    fn_getproc_t orig = (fn_getproc_t)d_getproc.trampoline;
+    NTSTATUS st = orig(module, ordinal, out_addr);
+    if (st >= 0 && out_addr && *out_addr) {
+        return st;
     }
-    return status;
+    if (!out_addr) return st;
+
+    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
+        return orig(module, 399, out_addr);
+    }
+    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
+        return orig(module, 400, out_addr);
+    }
+    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
+        return orig(module, 401, out_addr);
+    }
+    if (ordinal == 2181) {
+        *out_addr = (void *)g_xam_stub_table[2180];
+        return 0;
+    }
+    if (ordinal >= 2100 && ordinal < 2500) {
+        *out_addr = (void *)g_xam_stub_table[ordinal];
+        return 0;
+    }
+    *out_addr = (void *)g_krnl_stub_table[0];
+    return 0;
 }
 
 static int patch_revision_mismatch_in_range(uint32_t start_addr, uint32_t end_addr) {
@@ -373,36 +375,6 @@ static void flush_log_to_hdd(void)
         smc[0] = 0x99; smc[1] = 0x01; smc[2] = 0xF0;
         /* no LED lock */
     }
-}
-
-NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
-    typedef NTSTATUS (*fn_getproc_t)(HMODULE, uint32_t, void **);
-    fn_getproc_t orig = (fn_getproc_t)d_getproc.trampoline;
-    NTSTATUS st = orig(module, ordinal, out_addr);
-    if (st >= 0 && out_addr && *out_addr) {
-        return st;
-    }
-    if (!out_addr) return st;
-
-    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
-        return orig(module, 399, out_addr);
-    }
-    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
-        return orig(module, 400, out_addr);
-    }
-    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
-        return orig(module, 401, out_addr);
-    }
-    if (ordinal == 2181) {
-        *out_addr = (void *)g_xam_stub_table[2180];
-        return 0;
-    }
-    if (ordinal >= 2100 && ordinal < 2500) {
-        *out_addr = (void *)g_xam_stub_table[ordinal];
-        return 0;
-    }
-    *out_addr = (void *)g_krnl_stub_table[0];
-    return 0;
 }
 
 void Fh1NotifyThreadC(void *param) {
