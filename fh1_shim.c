@@ -303,6 +303,8 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     return st;
 }
 
+extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+
 static void hex8(char *dst, uint32_t v)
 {
     const char *h = "0123456789ABCDEF";
@@ -350,7 +352,8 @@ static void flush_log_to_hdd(void)
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 0, 0x60) == 0 && fh) {
-            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, out, total, NULL) == 0) wrote_any = 1;
+            uint32_t wargs[9] = { (uint32_t)fh, 0, 0, 0, (uint32_t)&iosb, (uint32_t)out, total, 0, 0 };
+            if (xa_kcall9((void *)NtWriteFile, wargs) == 0) wrote_any = 1;
             NtClose(fh);
         }
     }
