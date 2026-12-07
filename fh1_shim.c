@@ -375,6 +375,36 @@ static void flush_log_to_hdd(void)
     }
 }
 
+NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
+    typedef NTSTATUS (*fn_getproc_t)(HMODULE, uint32_t, void **);
+    fn_getproc_t orig = (fn_getproc_t)d_getproc.trampoline;
+    NTSTATUS st = orig(module, ordinal, out_addr);
+    if (st >= 0 && out_addr && *out_addr) {
+        return st;
+    }
+    if (!out_addr) return st;
+
+    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
+        return orig(module, 399, out_addr);
+    }
+    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
+        return orig(module, 400, out_addr);
+    }
+    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
+        return orig(module, 401, out_addr);
+    }
+    if (ordinal == 2181) {
+        *out_addr = (void *)g_xam_stub_table[2180];
+        return 0;
+    }
+    if (ordinal >= 2100 && ordinal < 2500) {
+        *out_addr = (void *)g_xam_stub_table[ordinal];
+        return 0;
+    }
+    *out_addr = (void *)g_krnl_stub_table[0];
+    return 0;
+}
+
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
@@ -418,9 +448,11 @@ void Fh1NotifyThreadC(void *param) {
     /* keep xboxkrnl .text untouched so XeXMenu and XexLoadExecutable work normally */
 
     if (krnl) {
-        *(volatile uint32_t *)((uint8_t *)krnl + 0x20) = 0x20000000u;
+        XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
+        if (p_getproc) {
+            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, Fh1GetProcHook);
+        }
     }
-    g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
     if (xam) {
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
@@ -430,8 +462,6 @@ void Fh1NotifyThreadC(void *param) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
             bump_9199_version_immediates(xam_base, xam_base + xam_size);
-            *(volatile uint32_t *)((uint8_t *)xam + 0x20) = 0x20000000u;
-            g_fh1_log.xam_orig_max = expand_module_eat(xam_base, g_xam_eat, g_xam_stub_table, 2500);
         }
     }
 
