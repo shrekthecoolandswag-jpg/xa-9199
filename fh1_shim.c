@@ -38,6 +38,7 @@ static struct detour d_getproc    = {0};
 static struct detour d_sysupd     = {0};
 static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
+static volatile int  g_fh1_launched = 0;
 static volatile uint32_t g_xam_base = 0;
 
 static uint32_t g_krnl_eat[1200] = {1};
@@ -109,6 +110,7 @@ uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
 
 uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
     (void)r3; (void)r4; (void)r5;
+    g_fh1_launched = 1;
     return 1; /* TRUE = proceed with title launch instead of aborting back to dash */
 }
 
@@ -120,6 +122,8 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
         return st;
     }
     if (!out_addr) return st;
+    uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
+    fh1_record_call(mbase, ordinal, (uint32_t)st, 0, 0, 0);
 
     if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
         return orig(module, 399, out_addr);
@@ -451,10 +455,16 @@ void Fh1NotifyThreadC(void *param) {
 
     /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
     interval = -20000000LL;
+    int flushed = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        /* one-time setup complete */
-}
+        if (g_fh1_launched && !flushed) {
+            int64_t wait5 = -50000000LL;
+            KeDelayExecutionThread(0, 0, &wait5);
+            flush_log_to_hdd();
+            flushed = 1;
+        }
+    }
 
 }
 
