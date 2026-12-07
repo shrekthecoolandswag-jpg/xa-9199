@@ -438,7 +438,27 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        /* one-time setup complete; exit thread cleanly */
+        /* Wait until Forza Horizon 1 (0x4D5309C9) runs for 12s, then launch dump_hits.xex cleanly */
+    {
+        HMODULE xam_m = 0;
+        void *p_launch = 0;
+        XexGetModuleHandle("xam.xex", &xam_m);
+        if (xam_m) XexGetProcedureAddress(xam_m, 421 /* ORD_XamLoaderLaunchTitleEx */, &p_launch);
+        typedef NTSTATUS (*launch_ex_t)(const char *, const char *, const char *, uint32_t);
+        int launched = 0;
+        while (!launched) {
+            int64_t poll_iv = -20000000LL; /* 2s */
+            KeDelayExecutionThread(0, 0, &poll_iv);
+            uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
+            if (tid == 0x4D5309C9 && p_launch) {
+                launched = 1;
+                int64_t run_iv = -120000000LL; /* let FH1 run 12s to record all hits */
+                KeDelayExecutionThread(0, 0, &run_iv);
+                ((launch_ex_t)p_launch)("\\Device\\Mass0\\dump_hits.xex", "\\Device\\Mass0", 0, 0);
+                ((launch_ex_t)p_launch)("\\Device\\Mass1\\dump_hits.xex", "\\Device\\Mass1", 0, 0);
+            }
+        }
+    }
 }
 
 }
