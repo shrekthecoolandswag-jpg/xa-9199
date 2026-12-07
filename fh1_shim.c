@@ -407,11 +407,16 @@ void Fh1NotifyThreadC(void *param) {
     /* removed blind kernel scan */
     /* removed blind kernel bump */
 
+    if (krnl) {
+        void *p399 = 0, *p400 = 0, *p401 = 0;
+        XexGetProcedureAddress(krnl, 399, &p399); /* XMACreateContext */
+        XexGetProcedureAddress(krnl, 400, &p400); /* XMAInitializeContext */
+        XexGetProcedureAddress(krnl, 401, &p401); /* XMADestroyContext */
+        if (p399) g_krnl_stub_table[799 - 1] = g_krnl_stub_table[788 - 1] = g_krnl_stub_table[784 - 1] = (uint32_t)p399;
+        if (p400) g_krnl_stub_table[803 - 1] = g_krnl_stub_table[789 - 1] = g_krnl_stub_table[785 - 1] = (uint32_t)p400;
+        if (p401) g_krnl_stub_table[804 - 1] = g_krnl_stub_table[792 - 1] = g_krnl_stub_table[786 - 1] = (uint32_t)p401;
+    }
     g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
-    /* Wire post-9199 XMA audio context ordinals (contexts 0,1,2) to 9199 context 3 (399/400/401) */
-    g_krnl_eat[799] = g_krnl_eat[788] = g_krnl_eat[784] = g_krnl_eat[399]; /* XMACreateContext */
-    g_krnl_eat[803] = g_krnl_eat[789] = g_krnl_eat[785] = g_krnl_eat[400]; /* XMAInitializeContext */
-    g_krnl_eat[804] = g_krnl_eat[792] = g_krnl_eat[786] = g_krnl_eat[401]; /* XMADestroyContext */
 
     if (xam) {
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
