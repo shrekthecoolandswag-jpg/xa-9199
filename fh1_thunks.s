@@ -26,6 +26,8 @@
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
     NV64_THUNK Fh1SysUpdateHook, Fh1SysUpdateHookC
     NV64_THUNK Fh1UpdateDialogHook, Fh1UpdateDialogHookC
+    NV64_THUNK Fh1LoadImgHook, Fh1LoadImgHookC
+    NV64_THUNK Fh1LoadExecHook, Fh1LoadExecHookC
 
     .text
     .globl xa_trampolines

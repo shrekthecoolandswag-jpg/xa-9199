@@ -261,49 +261,80 @@ static char *put_dec(char *p, uint32_t v) {
 }
 
 /* Flush recorded ordinal trace to Hdd:\fh1_log.txt from background thread */
-static void flush_log_to_hdd(void) {
+
+static struct detour d_loadimg = {0};
+static struct detour d_loadexec = {0};
+extern NTSTATUS Fh1LoadImgHook(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod);
+extern NTSTATUS Fh1LoadExecHook(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver);
+
+static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const char *name)
+{
+    uint32_t idx = g_fh1_log.count;
+    if (idx < LOG_CAP) {
+        g_fh1_log.count = idx + 1;
+        uint32_t n0 = 0, n1 = 0;
+        if (name) {
+            const uint8_t *b = (const uint8_t *)name;
+            for (int i = 0; i < 4 && b[i]; i++) n0 = (n0 << 8) | b[i];
+            for (int i = 4; i < 8 && b[i]; i++) n1 = (n1 << 8) | b[i];
+        }
+        g_fh1_log.entries[idx].mod = tag;
+        g_fh1_log.entries[idx].ord = status;
+        g_fh1_log.entries[idx].lr  = min_ver;
+        g_fh1_log.entries[idx].r3  = n0;
+        g_fh1_log.entries[idx].r4  = n1;
+        g_fh1_log.entries[idx].r5  = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
+    }
+}
+
+NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
+{
+    typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
+    NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
+    log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
+    return st;
+}
+
+NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
+{
+    typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
+    NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
+    log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
+    return st;
+}
+
+static void hex8(char *dst, uint32_t v)
+{
+    const char *h = "0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--) { dst[i] = h[v & 0xF]; v >>= 4; }
+}
+
+static void flush_log_to_hdd(void)
+{
+    static char out[16384];
+    char *p = out;
+    const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
+    for (int i = 0; hdr[i]; i++) *p++ = hdr[i];
+    hex8(out + 18, g_fh1_log.krnl_orig_max);
+    hex8(out + 35, g_fh1_log.xam_orig_max);
+    hex8(out + 48, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0);
+    hex8(out + 61, g_fh1_log.count);
+
     uint32_t cur = g_fh1_log.count;
-    uint32_t fl = g_fh1_log.flushed;
-
-
-    static char text_buf[16384] = {0};
-    char *p = text_buf;
-    char *end = text_buf + sizeof(text_buf) - 128;
-
-    if (fl == 0) {
-        p = put_str(p, "=== FH1 9199->17559 Ordinal Trace (krnl_max=");
-        p = put_dec(p, g_fh1_log.krnl_orig_max);
-        p = put_str(p, ", xam_max=");
-        p = put_dec(p, g_fh1_log.xam_orig_max);
-        p = put_str(p, ") ===\r\n");
+    if (cur > LOG_CAP) cur = LOG_CAP;
+    for (uint32_t i = 0; i < cur && (p - out) < 16000; i++) {
+        const char *row = "E mod=00000000 ord=00000000 lr=00000000 r3=00000000 r4=00000000 r5=00000000\r\n";
+        for (int j = 0; row[j]; j++) p[j] = row[j];
+        hex8(p + 6,  g_fh1_log.entries[i].mod);
+        hex8(p + 19, g_fh1_log.entries[i].ord);
+        hex8(p + 31, g_fh1_log.entries[i].lr);
+        hex8(p + 43, g_fh1_log.entries[i].r3);
+        hex8(p + 55, g_fh1_log.entries[i].r4);
+        hex8(p + 67, g_fh1_log.entries[i].r5);
+        p += 77;
     }
 
-    for (uint32_t i = fl; i < cur && p < end; i++) {
-        struct fh1_call_entry *e = &g_fh1_log.entries[i];
-        p = put_str(p, "#");
-        p = put_dec(p, e->seq);
-        p = put_str(p, " tid=");
-        p = put_hex(p, e->tid);
-        uint32_t m = e->mod & 0xFF;
-        if (e->mod & 0x100) p = put_str(p, " [GetProc] ");
-        else                p = put_str(p, " [CALL]    ");
-        if (m == 1)      p = put_str(p, "krnl ord=");
-        else if (m == 2) p = put_str(p, "xam  ord=");
-        else             p = put_str(p, "oth  ord=");
-        p = put_dec(p, e->ord);
-        p = put_str(p, " lr=");
-        p = put_hex(p, e->lr);
-        p = put_str(p, " r3=");
-        p = put_hex(p, e->r3);
-        p = put_str(p, " r4=");
-        p = put_hex(p, e->r4);
-        p = put_str(p, " r5=");
-        p = put_hex(p, e->r5);
-        p = put_str(p, "\r\n");
-        fl = i + 1;
-    }
-
-    static const char path[] = "\\Device\\Harddisk0\\Partition1\\fh1_log.txt";
+    uint32_t total = (uint32_t)(p - out);
     const char *paths[4] = {
         "\\Device\\Mass0\\fh1_log.txt",
         "\\Device\\Mass1\\fh1_log.txt",
@@ -319,7 +350,7 @@ static void flush_log_to_hdd(void) {
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 0, 0x60) == 0 && fh) {
-            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, text_buf, (uint32_t)(p - text_buf), NULL) == 0) wrote_any = 1;
+            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, out, total, NULL) == 0) wrote_any = 1;
             NtClose(fh);
         }
     }
