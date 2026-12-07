@@ -4,13 +4,20 @@ with open("fh1_stubs.s", "w") as f:
 stub_missing_ordinal:
     li 3, 0
     blr
+
+.globl stub_xam_notconn
+stub_xam_notconn:
+    lis 3, -32761
+    ori 3, 3, 1167
+    blr
+
+.data
+.align 2
+.globl g_krnl_stub_table
+g_krnl_stub_table:
 """)
-    for i in range(1200):
-        f.write(f".globl krnl_stub_{i}\nkrnl_stub_{i}:\n    li 3, 0\n    blr\n")
-    for i in range(2500):
-        f.write(f".globl xam_stub_{i}\nxam_stub_{i}:\n    lis 3, -32761\n    ori 3, 3, 1167\n    blr\n")
-    f.write(".data\n.align 2\n")
-    for tbl, prefix, count in (("g_krnl_stub_table", "krnl_stub_", 1200), ("g_xam_stub_table", "xam_stub_", 2500)):
-        f.write(f".globl {tbl}\n{tbl}:\n")
-        for i in range(count):
-            f.write(f"    .long {prefix}{i}\n")
+    for _ in range(1200):
+        f.write("    .long stub_missing_ordinal\n")
+    f.write(".globl g_xam_stub_table\ng_xam_stub_table:\n")
+    for _ in range(2500):
+        f.write("    .long stub_xam_notconn\n")
