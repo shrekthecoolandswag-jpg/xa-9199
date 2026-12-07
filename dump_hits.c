@@ -5,14 +5,6 @@
 
 extern void XamLoaderLaunchTitle(const char *path, uint32_t flags);
 
-static void mount_usb(const char *dev)
-{
-    ANSI_STRING link = { 8, 9, "\\??\\Usb:" };
-    ANSI_STRING target = { (uint16_t)strlen(dev), (uint16_t)(strlen(dev) + 1), (char *)dev };
-    ObDeleteSymbolicLink(&link);
-    ObCreateSymbolicLink(&link, &target);
-}
-
 int main(void)
 {
     const uint8_t *found = NULL;
@@ -25,10 +17,16 @@ int main(void)
         }
     }
 
-    const char *devs[3] = { "\\Device\\Mass0", "\\Device\\Mass1", "\\Device\\Harddisk0\\Partition1" };
+    const char *links[3] = { "\\??\\Fh0:", "\\??\\Fh1:", "\\??\\Fh2:" };
+    const char *devs[3]  = { "\\Device\\Mass0", "\\Device\\Mass1", "\\Device\\Harddisk0\\Partition1" };
+    const char *fpaths[3]= { "Fh0:\\fh1_hits.txt", "Fh1:\\fh1_hits.txt", "Fh2:\\fh1_hits.txt" };
+
     for (int d = 0; d < 3; d++) {
-        mount_usb(devs[d]);
-        FILE *f = fopen("Usb:\\fh1_hits.txt", "w");
+        ANSI_STRING link = { (uint16_t)strlen(links[d]), (uint16_t)(strlen(links[d]) + 1), (char *)links[d] };
+        ANSI_STRING targ = { (uint16_t)strlen(devs[d]),  (uint16_t)(strlen(devs[d]) + 1),  (char *)devs[d] };
+        ObCreateSymbolicLink(&link, &targ);
+
+        FILE *f = fopen(fpaths[d], "w");
         if (!f) continue;
 
         if (!found) {
