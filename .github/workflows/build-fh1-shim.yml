@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,22 +19,18 @@ jobs:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Install libxml2 and symlink libxml2.so.2 for lld-link
+      - name: Ensure libxml2.so.2 is available on Ubuntu 24.04
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libxml2t64 || sudo apt-get install -y -qq libxml2
-          LIBXML=$(find /usr/lib /lib -name "libxml2.so.*" 2>/dev/null | head -n 1)
-          echo "Found libxml2: $LIBXML"
-          sudo ln -sf "$LIBXML" /usr/lib/x86_64-linux-gnu/libxml2.so.2
-          sudo ln -sf "$LIBXML" /usr/local/lib/libxml2.so.2
-          sudo ldconfig
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libxml2.so.2 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libxml2
+          fi
 
       - name: Build fh1_9199_shim.xex at 0x92000000
         run: |
           set -euo pipefail
           TC=${OXC:-/opt/openxechain/sysroot}
           unset C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
-          export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:/usr/local/lib:${LD_LIBRARY_PATH:-}"
           mkdir -p out_fh1
 
           DETOUR_DIR=$(dirname "$(find . -name "detour.c" | head -n 1)")
