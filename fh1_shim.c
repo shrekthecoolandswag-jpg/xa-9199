@@ -360,7 +360,7 @@ static void flush_log_to_hdd(void)
     if (wrote_any) {
         uint8_t smc[16] = {0};
         smc[0] = 0x99; smc[1] = 0x01; smc[2] = 0xF0;
-        HalSendSMCMessage(smc, NULL);
+        /* no LED lock */
     }
 }
 
@@ -404,8 +404,8 @@ void Fh1NotifyThreadC(void *param) {
 
     if (krnl) spoof_kernel_version(krnl);
 
-    patch_revision_mismatch_in_range(0x80040000, 0x80150000);
-    bump_9199_version_immediates(0x80040000, 0x80150000);
+    /* removed blind kernel scan */
+    /* removed blind kernel bump */
 
     g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
@@ -432,7 +432,7 @@ void Fh1NotifyThreadC(void *param) {
     }
 
     g_dash_ready = 1;
-    flash_rol_confirm();
+    /* no red ring lock */
 
     /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
     interval = -20000000LL;
