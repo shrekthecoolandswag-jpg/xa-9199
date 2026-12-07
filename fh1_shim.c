@@ -351,7 +351,7 @@ static void flush_log_to_hdd(void)
         OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
-        if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 0, 0x60) == 0 && fh) {
+        if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 5 /* FILE_OVERWRITE_IF */, 0x40 /* FILE_NON_DIRECTORY_FILE */) == 0 && fh) {
             uint32_t wargs[9] = { (uint32_t)fh, 0, 0, 0, (uint32_t)&iosb, (uint32_t)out, total, 0, 0 };
             if (xa_kcall9((void *)NtWriteFile, wargs) == 0) wrote_any = 1;
             NtClose(fh);
@@ -438,7 +438,18 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        flush_log_to_hdd();
+        flush_log_to_hdd(); /* initial dashboard log */
+    uint32_t last_tid = 0xFFFE07D1;
+    while (1) {
+        int64_t wait_iv = -20000000LL;
+        KeDelayExecutionThread(0, 0, &wait_iv);
+        uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
+        if (cur_tid != 0 && cur_tid != 0xFFFE07D1 && cur_tid != last_tid) {
+            last_tid = cur_tid;
+            wait_iv = -80000000LL;
+            KeDelayExecutionThread(0, 0, &wait_iv);
+            flush_log_to_hdd();
+        }
     }
 }
 
