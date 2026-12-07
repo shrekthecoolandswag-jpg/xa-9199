@@ -438,19 +438,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        /* no USB file I/O */ /* initial dashboard log v2 */
-    uint32_t last_tid = 0xFFFE07D1;
-    while (1) {
-        int64_t wait_iv = -20000000LL;
-        KeDelayExecutionThread(0, 0, &wait_iv);
-        uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
-        if (cur_tid != 0 && cur_tid != 0xFFFE07D1 && cur_tid != last_tid) {
-            last_tid = cur_tid;
-            wait_iv = -80000000LL;
-            KeDelayExecutionThread(0, 0, &wait_iv);
-            /* no USB file I/O */
-        }
-    }
+        /* one-time setup complete; exit thread cleanly */
 }
 
 }

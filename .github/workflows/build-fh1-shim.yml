@@ -58,10 +58,12 @@ jobs:
 
           $TC/bin/synthxex-patched -i out/fh1_9199_shim.exe -o out/fh1_9199_shim.xex -t sysdll >/dev/null
           python3 xbox360/check_xex.py --no-fp "$TC/bin/llvm-objdump" out/fh1_9199_shim.exe out/fh1_9199_shim.xex
-          ls -lh out/fh1_9199_shim.xex
+          $TC/bin/clang -O2 -msoft-float dump_hits.c -o out/dump_hits.exe
+          $TC/bin/synthxex-patched -i out/dump_hits.exe -o out/dump_hits.xex
+          ls -lh out/fh1_9199_shim.xex out/dump_hits.xex
 
       - name: Upload fh1_9199_shim.xex artifact
         uses: actions/upload-artifact@v4
         with:
           name: fh1_9199_shim
-          path: out/fh1_9199_shim.xex
+          path: out/*.xex
