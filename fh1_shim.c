@@ -205,6 +205,11 @@ static uint32_t expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32
     for (uint32_t i = num_funcs; i < new_max_ordinals; i++) {
         new_eat[i] = stub_table[i] - image_base;
     }
+    if (image_base == 0x80040000 && num_funcs == 797 && new_max_ordinals > 805) {
+        new_eat[798] = old_eat[398]; /* ord 799 -> ord 399 (XMACreateContext) */
+        new_eat[802] = old_eat[399]; /* ord 803 -> ord 400 (XMAInitializeContext) */
+        new_eat[803] = old_eat[400]; /* ord 804 -> ord 401 (XMADestroyContext) */
+    }
 
     for (uint32_t off = 0; off < new_max_ordinals * 4; off += 128) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)new_eat + off) : "memory");
