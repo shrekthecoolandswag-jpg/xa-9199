@@ -368,9 +368,10 @@ static void flush_log_to_hdd(void)
         OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
-        if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 5 /* FILE_OVERWRITE_IF */, 0x40 /* FILE_NON_DIRECTORY_FILE */) == 0 && fh) {
-            uint32_t wargs[9] = { (uint32_t)fh, 0, 0, 0, (uint32_t)&iosb, (uint32_t)out, total, 0, 0 };
-            if (xa_kcall9((void *)NtWriteFile, wargs) == 0) wrote_any = 1;
+        int64_t offset = 0;
+        const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, 5, 0x60 };
+        if ((int32_t)xa_kcall9(cargs, (void *)NtCreateFile) >= 0 && fh) {
+            if ((int32_t)NtWriteFile(fh, 0, 0, 0, &iosb, (void *)out, total, &offset) >= 0) wrote_any = 1;
             NtClose(fh);
         }
     }
