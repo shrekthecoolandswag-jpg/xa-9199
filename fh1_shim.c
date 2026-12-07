@@ -109,7 +109,7 @@ uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
 
 uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
     (void)r3; (void)r4; (void)r5;
-    return 0;
+    return 1; /* TRUE = proceed with title launch instead of aborting back to dash */
 }
 
 NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
@@ -436,8 +436,7 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
-    /* Now that xa_trampolines is fixed, hook XamSysUpdateCheck (0x8191F498) -> 0 ("no update required") */
-    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
+    /* Keep 0x8191F498 (XamLoaderLaunchTitle) untouched; return 1 from XamUpdateDialog (0x818F8EE8) to proceed */
     detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
 
     if (krnl) {
