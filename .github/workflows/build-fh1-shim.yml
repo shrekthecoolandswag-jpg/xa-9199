@@ -47,7 +47,14 @@ jobs:
             fh1_thunks.s fh1_shim.c "$DETOUR_DIR/detour.c" \
             -o out_fh1/fh1_9199_shim.exe
 
-          $TC/bin/synthxex-patched -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
+          SYNTH=$(find "$TC" . -name "synthxex-patched" -o -name "synthxex" 2>/dev/null | head -n 1)
+          if [ -z "$SYNTH" ]; then
+            echo "Building synthxex from repo tools..."
+            g++ -O2 "$(find . -name "synthxex*.cpp" | head -n 1)" -o out_fh1/synthxex
+            SYNTH="out_fh1/synthxex"
+          fi
+          chmod +x "$SYNTH"
+          "$SYNTH" -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
 
           if [ -f "$DETOUR_DIR/check_xex.py" ]; then
             python3 "$DETOUR_DIR/check_xex.py" --no-fp "$TC/bin/llvm-objdump" out_fh1/fh1_9199_shim.exe out_fh1/fh1_9199_shim.xex
