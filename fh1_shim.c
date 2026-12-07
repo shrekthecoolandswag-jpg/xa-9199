@@ -32,10 +32,8 @@ static struct detour d_upddlg  = { "XamUpdateDialog", NULL, {0}, NULL };
 
 static int32_t __attribute__((naked)) stub_missing_ordinal(void) {
     __asm__ volatile (
-        "li %r3, 0
-	"
-        "blr
-	"
+        "li 3, 0\n\t"
+        "blr\n\t"
     );
 }
 
@@ -66,14 +64,10 @@ static void patch_kernel_version_check(void) {
     volatile uint32_t *addr = (volatile uint32_t *)ADDR_KRNL_VERSION_MISMATCH;
     *addr = 0x38600000;
     __asm__ volatile (
-        "dcbst 0, %0
-	"
-        "sync
-	"
-        "icbi 0, %0
-	"
-        "isync
-	"
+        "dcbst 0, %0\n\t"
+        "sync\n\t"
+        "icbi 0, %0\n\t"
+        "isync\n\t"
         : : "r"(addr) : "memory"
     );
 }
