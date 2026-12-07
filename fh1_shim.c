@@ -427,7 +427,7 @@ void Fh1NotifyThreadC(void *param) {
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
-            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook);
+            /* EAT stubs handle all missing ordinals safely */
         }
     }
 
