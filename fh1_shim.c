@@ -438,7 +438,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        flush_log_to_hdd(); /* initial dashboard log */
+        flush_log_to_hdd(); /* initial dashboard log v2 */
     uint32_t last_tid = 0xFFFE07D1;
     while (1) {
         int64_t wait_iv = -20000000LL;
