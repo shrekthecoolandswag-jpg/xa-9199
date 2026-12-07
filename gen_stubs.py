@@ -1,53 +1,5 @@
-#!/usr/bin/env python3
-with open("fh1_stubs.s", "w", encoding="utf-8") as f:
-    f.write("# Auto-generated per-ordinal trace stubs for xboxkrnl (mod=1) and xam (mod=2)\n")
-    f.write("    .text\n")
-    f.write("    .extern fh1_record_call\n\n")
-
-    for mod_name, mod_id, max_ord in (("krnl", 1, 1200), ("xam", 2, 1500)):
-        f.write(f"    .globl g_{mod_name}_stub_table\n")
-        f.write("    .p2align 2\n")
-        f.write(f"g_{mod_name}_stub_table:\n")
-        for o in range(max_ord):
-            f.write(f"    .long stub_{mod_name}_{o}\n")
-        f.write("\n")
-
-        for o in range(max_ord):
-            f.write("    .p2align 2\n")
-            f.write(f"stub_{mod_name}_{o}:\n")
-            f.write(f"    li 11, {mod_id}\n")
-            f.write(f"    li 12, {o}\n")
-            f.write("    b fh1_stub_common\n")
-        f.write("\n")
-
-    f.write("    .p2align 2\n")
-    f.write("fh1_stub_common:\n")
-    f.write("    mflr 0\n")
-    f.write("    stwu 1, -240(1)\n")
-    f.write("    stw 0, 232(1)\n")
-    f.write("    stw 3, 16(1)\n")
-    f.write("    stw 4, 20(1)\n")
-    f.write("    stw 5, 24(1)\n")
-    f.write("    stw 6, 28(1)\n")
-    f.write("    stw 7, 32(1)\n")
-    f.write("    stw 8, 36(1)\n")
-    f.write("    stw 9, 40(1)\n")
-    f.write("    stw 10, 44(1)\n")
-    f.write("    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n")
-    f.write("    std \\r, (48 + (\\r - 14) * 8)(1)\n")
-    f.write("    .endr\n")
-    f.write("    mr 3, 11\n")
-    f.write("    mr 4, 12\n")
-    f.write("    mr 5, 0\n")
-    f.write("    lwz 6, 16(1)\n")
-    f.write("    lwz 7, 20(1)\n")
-    f.write("    lwz 8, 24(1)\n")
-    f.write("    bl fh1_record_call\n")
-    f.write("    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n")
-    f.write("    ld \\r, (48 + (\\r - 14) * 8)(1)\n")
-    f.write("    .endr\n")
-    f.write("    lwz 0, 232(1)\n")
-    f.write("    mtlr 0\n")
-    f.write("    addi 1, 1, 240\n")
-    f.write("    li 3, 0\n")
-    f.write("    blr\n")
+with open("fh1_stubs.s", "w") as f:
+    f.write(".text\n.globl stub_missing_ordinal\nstub_missing_ordinal:\n    li 3, 0\n    blr\n")
+    for prefix, count in (("krnl_stub_", 1200), ("xam_stub_", 1500)):
+        for i in range(count):
+            f.write(f".globl {prefix}{i}\n{prefix}{i}:\n    li 3, 0\n    blr\n")
