@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <stddef.h>
+typedef uint32_t STATUS;
+typedef int64_t *PLARGE_INTEGER;
 #include <xecore/xboxkrnl.h>
 #include "xbox360/detour.h"
 
@@ -46,11 +48,11 @@ NTSTATUS Fh1GetProcHookC(HANDLE module, DWORD ordinal, void **out_addr) {
     if (g_dash_ready && fn_XamGetCurrentTitleId) {
         DWORD tid = fn_XamGetCurrentTitleId();
         if (tid != 0 && tid != 0xFFFE07D1 && tid != 0xFFFE07D2) {
-            if (status != STATUS_SUCCESS || (out_addr && *out_addr == NULL)) {
+            if (status != 0 || (out_addr && *out_addr == NULL)) {
                 if (out_addr) {
                     *out_addr = (void *)stub_missing_ordinal;
                 }
-                return STATUS_SUCCESS;
+                return 0;
             }
         }
     }
@@ -81,14 +83,13 @@ static void patch_kernel_version_check(void) {
 
 static void resolve_xam_exports(void) {
     HANDLE xam_mod = NULL;
-    ANSI_STRING xam_str = { 7, 8, "xam.xex" };
-    if (XexGetModuleHandle(&xam_str, &xam_mod) == STATUS_SUCCESS && xam_mod != NULL) {
+    if (XexGetModuleHandle("xam.xex", &xam_mod) == 0 && xam_mod != NULL) {
         void *p_tid = NULL;
         void *p_ntf = NULL;
-        if (XexGetProcedureAddress(xam_mod, 463, &p_tid) == STATUS_SUCCESS) {
+        if (XexGetProcedureAddress(xam_mod, 463, &p_tid) == 0) {
             fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)p_tid;
         }
-        if (XexGetProcedureAddress(xam_mod, 656, &p_ntf) == STATUS_SUCCESS) {
+        if (XexGetProcedureAddress(xam_mod, 656, &p_ntf) == 0) {
             fn_XNotifyQueueUI = (pfnXNotifyQueueUI)p_ntf;
         }
     }
@@ -97,7 +98,7 @@ static void resolve_xam_exports(void) {
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
-    KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
+    KeDelayExecutionThread(0, 0, &interval);
 
     resolve_xam_exports();
 
@@ -107,12 +108,12 @@ void Fh1NotifyThreadC(void *param) {
             if (fn_XamGetCurrentTitleId() == 0xFFFE07D1) {
                 break;
             }
-            KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
+            KeDelayExecutionThread(0, 0, &interval);
         }
     }
 
     interval = -20000000LL;
-    KeDelayExecutionThread(0, 0, (PLARGE_INTEGER)&interval);
+    KeDelayExecutionThread(0, 0, &interval);
 
     patch_kernel_version_check();
     detour_install(&d_getproc, "XexGetProcedureAddress", (void *)ADDR_XEX_GET_PROC_ADDR, (const void *)Fh1GetProcHook);
