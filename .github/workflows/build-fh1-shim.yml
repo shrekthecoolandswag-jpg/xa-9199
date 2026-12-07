@@ -10,55 +10,47 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Restore oxc-sysroot-v2 toolchain cache
-        uses: actions/cache@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2 python3-yaml
+
+      - name: Restore OpenXeChain sysroot cache
+        uses: actions/cache/restore@v4
         with:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Ensure libxml2.so.2 is available on Ubuntu 24.04
-        run: |
-          if [ ! -e /usr/lib/x86_64-linux-gnu/libxml2.so.2 ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq libxml2
-          fi
-
-      - name: Build fh1_9199_shim.xex at 0x92000000
+      - name: Build synthxex-patched and fh1_9199_shim.xex
         run: |
           set -euo pipefail
-          TC=${OXC:-/opt/openxechain/sysroot}
+          if [ ! -x /opt/openxechain/sysroot/bin/synthxex-patched ]; then
+            git config --global url."https://github.com/".insteadOf git@github.com:
+            git clone --recursive https://github.com/OpenXeChain/buildscript.git /tmp/oxc-src
+            git clone https://github.com/Jacckii/Xbox360-Series-Controllers-Bridge.git /tmp/bridge
+            cp -r /tmp/oxc-src/synthxex /tmp/sx
+            cd /tmp/sx/src
+            python3 /tmp/bridge/toolchain/synthxex_dll_patch.py
+            cd /tmp/sx
+            gcc -O2 -DSYNTHXEX_VERSION='"1.0"' -Iinclude $(find src include -name '*.c') -o /opt/openxechain/sysroot/bin/synthxex-patched
+          fi
+
+          cd "$GITHUB_WORKSPACE"
+          TC=/opt/openxechain/sysroot
           unset C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
           mkdir -p out_fh1
 
-          DETOUR_DIR=$(dirname "$(find . -name "detour.c" | head -n 1)")
-          if [ -d "$DETOUR_DIR/../core" ]; then
-            INC_FLAG="-I$DETOUR_DIR/../core -I$DETOUR_DIR"
-          else
-            INC_FLAG="-I$DETOUR_DIR"
-          fi
-
           $TC/bin/clang -O2 -Wall -Wno-unused-parameter \
             -fno-zero-initialized-in-bss -msoft-float \
-            $INC_FLAG \
+            -Icore -Ixbox360 \
             -Wl,/entry:DllMain,/align:0x1000,/base:0x92000000 \
-            fh1_thunks.s fh1_shim.c "$DETOUR_DIR/detour.c" \
+            fh1_thunks.s fh1_shim.c xbox360/detour.c \
             -o out_fh1/fh1_9199_shim.exe
 
-          SYNTH=$(find "$TC" . -name "synthxex-patched" -o -name "synthxex" 2>/dev/null | head -n 1)
-          if [ -z "$SYNTH" ]; then
-            echo "Building synthxex from repo tools..."
-            g++ -O2 "$(find . -name "synthxex*.cpp" | head -n 1)" -o out_fh1/synthxex
-            SYNTH="out_fh1/synthxex"
-          fi
-          chmod +x "$SYNTH"
-          "$SYNTH" -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
-
-          if [ -f "$DETOUR_DIR/check_xex.py" ]; then
-            python3 "$DETOUR_DIR/check_xex.py" --no-fp "$TC/bin/llvm-objdump" out_fh1/fh1_9199_shim.exe out_fh1/fh1_9199_shim.xex
-          fi
+          $TC/bin/synthxex-patched -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
+          python3 xbox360/check_xex.py --no-fp "$TC/bin/llvm-objdump" out_fh1/fh1_9199_shim.exe out_fh1/fh1_9199_shim.xex
 
       - name: Upload fh1_9199_shim.xex artifact
         uses: actions/upload-artifact@v4
