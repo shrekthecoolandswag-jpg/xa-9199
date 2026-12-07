@@ -409,8 +409,9 @@ void Fh1NotifyThreadC(void *param) {
 
     if (krnl) spoof_kernel_version(krnl);
 
-    /* removed blind kernel scan */
-    /* removed blind kernel bump */
+    /* Patch XexpVerifyMinimumVersion / 9199 checks strictly inside xboxkrnl.9199.exe .text (0x80060E00..0x8012C020) */
+    patch_revision_mismatch_in_range(0x80060E00, 0x8012C020);
+    bump_9199_version_immediates(0x80060E00, 0x8012C020);
 
     g_fh1_log.krnl_orig_max = expand_module_eat(0x80040000, g_krnl_eat, g_krnl_stub_table, 1200);
 
