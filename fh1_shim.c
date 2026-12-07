@@ -11,7 +11,7 @@ extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
 /* Generated stub pointer tables from fh1_stubs.s */
 extern uint32_t g_krnl_stub_table[1200];
-extern uint32_t g_xam_stub_table[1500];
+extern uint32_t g_xam_stub_table[2500];
 
 /* Standard Xbox 360 kernel ordinals */
 #define ORD_HalSendSMCMessage        41
@@ -41,7 +41,7 @@ static volatile int  g_dash_ready = 0;
 static volatile uint32_t g_xam_base = 0;
 
 static uint32_t g_krnl_eat[1200] = {1};
-static uint32_t g_xam_eat[1500]  = {1};
+static uint32_t g_xam_eat[2500]  = {1};
 
 /* Live trace ring buffer in RAM (magic "FH1L") + flushed periodically to Hdd:\fh1_log.txt */
 struct fh1_call_entry {
@@ -127,7 +127,7 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
                 if (out_addr) {
                     if (mod_id == 1 && ordinal < 1200) {
                         *out_addr = (void *)g_krnl_stub_table[ordinal];
-                    } else if (mod_id == 2 && ordinal < 1500) {
+                    } else if (mod_id == 2 && ordinal < 2500) {
                         *out_addr = (void *)g_xam_stub_table[ordinal];
                     } else {
                         *out_addr = (void *)g_krnl_stub_table[0];
@@ -417,7 +417,7 @@ void Fh1NotifyThreadC(void *param) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
             bump_9199_version_immediates(xam_base, xam_base + xam_size);
-            g_fh1_log.xam_orig_max = expand_module_eat(xam_base, g_xam_eat, g_xam_stub_table, 1500);
+            g_fh1_log.xam_orig_max = expand_module_eat(xam_base, g_xam_eat, g_xam_stub_table, 2500);
         }
     }
 
@@ -438,27 +438,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        /* Wait until Forza Horizon 1 (0x4D5309C9) runs for 12s, then launch dump_hits.xex cleanly */
-    {
-        HMODULE xam_m = 0;
-        void *p_launch = 0;
-        XexGetModuleHandle("xam.xex", &xam_m);
-        if (xam_m) XexGetProcedureAddress(xam_m, 421 /* ORD_XamLoaderLaunchTitleEx */, &p_launch);
-        typedef NTSTATUS (*launch_ex_t)(const char *, const char *, const char *, uint32_t);
-        int launched = 0;
-        while (!launched) {
-            int64_t poll_iv = -20000000LL; /* 2s */
-            KeDelayExecutionThread(0, 0, &poll_iv);
-            uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
-            if (tid == 0x4D5309C9 && p_launch) {
-                launched = 1;
-                int64_t run_iv = -120000000LL; /* let FH1 run 12s to record all hits */
-                KeDelayExecutionThread(0, 0, &run_iv);
-                ((launch_ex_t)p_launch)("\\Device\\Mass0\\dump_hits.xex", "\\Device\\Mass0", 0, 0);
-                ((launch_ex_t)p_launch)("\\Device\\Mass1\\dump_hits.xex", "\\Device\\Mass1", 0, 0);
-            }
-        }
-    }
+        /* one-time setup complete */
 }
 
 }
