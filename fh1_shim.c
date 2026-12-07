@@ -96,3 +96,5 @@ int DllMainC(void *hinst, uint32_t reason, void *reserved) {
     }
     return 1;
 }
+
+void xa_log(const char *fmt, ...) { (void)fmt; }
