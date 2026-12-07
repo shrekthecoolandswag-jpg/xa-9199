@@ -407,7 +407,7 @@ static void write_fh1_hit_log(void)
         HANDLE h = 0;
         NTSTATUS st = NtCreateFile(&h, 0x40100080 /* GENERIC_WRITE | SYNCHRONIZE */, &oa, &iosb, 0, 0x80, 0, 5 /* FILE_OVERWRITE_IF */, 0x60 /* FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE */);
         if (st >= 0 && h) {
-            LARGE_INTEGER off = {0};
+            int64_t off = 0;
             uint32_t wargs[9] = { (uint32_t)h, 0, 0, 0, (uint32_t)&iosb, (uint32_t)buf, len, (uint32_t)&off, 0 };
             xa_kcall9((void *)NtWriteFile, wargs);
             NtClose(h);
