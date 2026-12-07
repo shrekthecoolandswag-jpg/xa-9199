@@ -23,7 +23,7 @@ jobs:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Build synthxex-patched and fh1_9199_shim.xex
+      - name: Build synthxex-patched, fh1_9199_shim.xex, and fh1_loader.xex
         run: |
           set -euo pipefail
           if [ ! -x /opt/openxechain/sysroot/bin/synthxex-patched ]; then
@@ -43,6 +43,7 @@ jobs:
           unset C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
           mkdir -p out_fh1
 
+          # 1. Build resident system DLL at 0x92000000 (matching build.sh XA_SLOT=1)
           $TC/bin/clang -O2 -Wall -Wno-unused-parameter \
             -fno-zero-initialized-in-bss -msoft-float \
             -Icore -Ixbox360 \
@@ -53,8 +54,16 @@ jobs:
           $TC/bin/synthxex-patched -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
           python3 xbox360/check_xex.py --no-fp "$TC/bin/llvm-objdump" out_fh1/fh1_9199_shim.exe out_fh1/fh1_9199_shim.xex
 
-      - name: Upload fh1_9199_shim.xex artifact
+          # 2. Build safe runtime loader title (launch from XeXMenu/Aurora - ZERO launch.ini E71 risk!)
+          $TC/bin/clang -O2 xbox360/loader.c -Wl,/entry:stage_entry \
+            -DPLUGIN_NAME="\"fh1_9199_shim.xex\"" \
+            -DPLUGIN_PATH="\"\\\\Device\\\\Harddisk0\\\\Partition1\\\\fh1_9199_shim.xex\"" \
+            -o out_fh1/fh1_loader.exe
+          $TC/bin/synthxex -i out_fh1/fh1_loader.exe -o out_fh1/fh1_loader.xex -t title >/dev/null
+          python3 xbox360/check_xex.py out_fh1/fh1_loader.exe out_fh1/fh1_loader.xex
+
+      - name: Upload fh1_9199_shim and fh1_loader artifacts
         uses: actions/upload-artifact@v4
         with:
           name: fh1_9199_shim
-          path: out_fh1/fh1_9199_shim.xex
+          path: out_fh1/*.xex
