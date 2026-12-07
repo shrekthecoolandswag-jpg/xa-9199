@@ -114,22 +114,32 @@ uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
     return 1; /* TRUE = proceed with title launch instead of aborting back to dash */
 }
 
+static inline uint32_t rd_le32(const volatile void *p) {
+    return __builtin_bswap32(*(const volatile uint32_t *)p);
+}
+static inline uint16_t rd_le16(const volatile void *p) {
+    return __builtin_bswap16(*(const volatile uint16_t *)p);
+}
+static inline void wr_le32(volatile void *p, uint32_t v) {
+    *(volatile uint32_t *)p = __builtin_bswap32(v);
+}
+
 static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_table, uint32_t new_max_ordinals) {
     volatile uint8_t *base = (volatile uint8_t *)image_base;
-    uint32_t pe_off = *(volatile uint32_t *)(base + 0x3C);
+    uint32_t pe_off = rd_le32(base + 0x3C);
     if (pe_off == 0 || pe_off > 0x4000) return 0;
-    uint16_t nsec = *(volatile uint16_t *)(base + pe_off + 6);
-    uint16_t opt_sz = *(volatile uint16_t *)(base + pe_off + 20);
-    uint32_t exp_rva = *(volatile uint32_t *)(base + pe_off + 24 + 96);
+    uint16_t nsec = rd_le16(base + pe_off + 6);
+    uint16_t opt_sz = rd_le16(base + pe_off + 20);
+    uint32_t exp_rva = rd_le32(base + pe_off + 24 + 96);
     if (!exp_rva || nsec == 0 || nsec > 32) return 0;
 
-    /* Find .reloc section inside xam.xex existing SizeOfImage */
+    /* Find .reloc (or last section with >= new_max_ordinals * 4 bytes) inside xam.xex existing SizeOfImage */
     uint32_t target_rva = 0;
     volatile uint8_t *sec = base + pe_off + 24 + opt_sz;
     for (uint16_t i = 0; i < nsec; i++, sec += 40) {
         if (sec[0] == '.' && sec[1] == 'r' && sec[2] == 'e' && sec[3] == 'l' && sec[4] == 'o' && sec[5] == 'c') {
-            uint32_t vsz = *(volatile uint32_t *)(sec + 8);
-            uint32_t rva = *(volatile uint32_t *)(sec + 12);
+            uint32_t vsz = rd_le32(sec + 8);
+            uint32_t rva = rd_le32(sec + 12);
             if (vsz >= new_max_ordinals * 4) {
                 target_rva = rva;
                 break;
@@ -139,44 +149,48 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
     if (!target_rva) return 0;
 
     volatile uint32_t *exp_dir = (volatile uint32_t *)(base + exp_rva);
-    uint32_t num_funcs = exp_dir[5];
-    uint32_t old_eat_rva = exp_dir[7];
+    uint32_t num_funcs = rd_le32(&exp_dir[5]);
+    uint32_t old_eat_rva = rd_le32(&exp_dir[7]);
     if (num_funcs == 0 || num_funcs >= new_max_ordinals) return num_funcs;
 
     volatile uint32_t *old_eat = (volatile uint32_t *)(base + old_eat_rva);
     uint32_t *new_eat = (uint32_t *)(base + target_rva);
+    /* Note: Xbox 360 EAT entries are big-endian RVAs (or relative offsets); preserve exact entry format */
+    int eat_is_be = (old_eat[0] < 0x01000000u);
     for (uint32_t i = 0; i < num_funcs; i++) {
         new_eat[i] = old_eat[i];
     }
     for (uint32_t i = num_funcs; i < new_max_ordinals; i++) {
-        new_eat[i] = stub_table[i] - image_base;
+        uint32_t rva = stub_table[i] - image_base;
+        new_eat[i] = eat_is_be ? rva : __builtin_bswap32(rva);
     }
     for (uint32_t off = 0; off < new_max_ordinals * 4; off += 128) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)new_eat + off) : "memory");
     }
     __asm__ volatile ("sync" ::: "memory");
 
-    exp_dir[7] = target_rva;
-    exp_dir[5] = new_max_ordinals;
+    wr_le32(&exp_dir[7], target_rva);
+    wr_le32(&exp_dir[5], new_max_ordinals);
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
     return num_funcs;
 }
 
 static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_table) {
     volatile uint8_t *base = (volatile uint8_t *)image_base;
-    uint32_t pe_off = *(volatile uint32_t *)(base + 0x3C);
+    uint32_t pe_off = rd_le32(base + 0x3C);
     if (pe_off == 0 || pe_off > 0x4000) return 0;
-    uint32_t exp_rva = *(volatile uint32_t *)(base + pe_off + 24 + 96);
+    uint32_t exp_rva = rd_le32(base + pe_off + 24 + 96);
     if (!exp_rva) return 0;
     volatile uint32_t *exp_dir = (volatile uint32_t *)(base + exp_rva);
-    uint32_t num_funcs = exp_dir[5];
-    uint32_t eat_rva = exp_dir[7];
+    uint32_t num_funcs = rd_le32(&exp_dir[5]);
+    uint32_t eat_rva = rd_le32(&exp_dir[7]);
     if (num_funcs != 797) return num_funcs;
 
-    /* Fill 0x8005249C..0x80052598 (ordinals 798..860) in-place inside .edata zero padding */
     volatile uint32_t *eat = (volatile uint32_t *)(base + eat_rva);
+    int eat_is_be = (eat[0] < 0x01000000u);
     for (uint32_t i = 797; i < 860; i++) {
-        eat[i] = stub_table[i] - image_base;
+        uint32_t rva = stub_table[i] - image_base;
+        eat[i] = eat_is_be ? rva : __builtin_bswap32(rva);
     }
     eat[798] = eat[398]; /* ord 799 -> ord 399 (XMACreateContext) */
     eat[802] = eat[399]; /* ord 803 -> ord 400 (XMAInitializeContext) */
@@ -185,7 +199,7 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)eat + off) : "memory");
     }
     __asm__ volatile ("sync" ::: "memory");
-    exp_dir[5] = 860;
+    wr_le32(&exp_dir[5], 860);
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
     return num_funcs;
 }
