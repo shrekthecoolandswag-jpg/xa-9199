@@ -24,6 +24,8 @@
     NV64_THUNK DllMain, DllMainC
     NV64_THUNK Fh1NotifyThread, Fh1NotifyThreadC
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
+    NV64_THUNK Fh1SysUpdateHook, Fh1SysUpdateHookC
+    NV64_THUNK Fh1UpdateDialogHook, Fh1UpdateDialogHookC
 
     .text
     .globl xa_trampolines

@@ -6,6 +6,8 @@
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
 extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
+extern uint32_t Fh1SysUpdateHook(void *r3, void *r4, void *r5);
+extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
 /* Standard Xbox 360 kernel ordinals */
 #define ORD_HalSendSMCMessage        41
@@ -17,11 +19,17 @@ extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr
 #define ORD_XamGetCurrentTitleId     463
 #define ORD_XNotifyQueueUI           656
 
+/* 9199 XAM $SystemUpdate check & update dialog addresses (verified from Build #8) */
+#define ADDR_XAM_SYSUPDATE_CHECK     0x8191F498
+#define ADDR_XAM_UPDATE_DIALOG       0x818F8EE8
+
 /* Non-system user/title thread on hw thread 4 (from xinput_360.c) */
 #define XAM_THREAD_FLAGS (0x2u | (1u << 4) << 24)
 
 /* Explicitly initialized globals so .bss size is strictly 0 */
 static struct detour d_getproc    = {0};
+static struct detour d_sysupd     = {0};
+static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
 
 /* Pre-allocated static export expansion tables in .data (up to 2048 ordinals each) */
@@ -76,20 +84,31 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     return status;
 }
 
-/* 1. Scan a memory range in RAM for every occurrence of STATUS_REVISION_MISMATCH (0xC0000059)
- *    loaded into r3 (`lis r3, -0x4000` = 0x3C60C000 followed within 4 words by `ori r3, r3, 0x0059` = 0x60630059)
- *    and patch `ori r3, r3, 0x0059` -> `li r3, 0` (0x38600000, STATUS_SUCCESS)!
- *    This dynamically eliminates EVERY kernel & XAM minimum-version rejection on 9199! */
+/* Suppress XAM $SystemUpdate check (from Build #8) */
+uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
+    (void)r3; (void)r4; (void)r5;
+    return 0;
+}
+
+/* Suppress XAM update prompt dialog (from Build #8) */
+uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
+    (void)r3; (void)r4; (void)r5;
+    return 0;
+}
+
+/* Scan a memory range in RAM for every occurrence of STATUS_REVISION_MISMATCH (0xC0000059)
+ * loaded into r3 (`lis r3, -0x4000` followed within 4 words by `ori r3, r3, 0x0059`)
+ * and patch it to `li r3, 0` (STATUS_SUCCESS) */
 static int patch_revision_mismatch_in_range(uint32_t start_addr, uint32_t end_addr) {
     int patched = 0;
     volatile uint32_t *p = (volatile uint32_t *)start_addr;
     volatile uint32_t *end = (volatile uint32_t *)end_addr;
 
     while (p + 4 < end) {
-        if (p[0] == 0x3C60C000u) { /* lis r3, -0x4000 (0xC0000000) */
+        if (p[0] == 0x3C60C000u) {
             for (int k = 1; k <= 4; k++) {
-                if (p[k] == 0x60630059u) { /* ori r3, r3, 0x0059 -> r3 = 0xC0000059 (STATUS_REVISION_MISMATCH) */
-                    p[k] = 0x38600000u;    /* li r3, 0 (STATUS_SUCCESS) */
+                if (p[k] == 0x60630059u) {
+                    p[k] = 0x38600000u;
                     flush_icache_word(&p[k]);
                     patched++;
                     break;
@@ -101,9 +120,8 @@ static int patch_revision_mismatch_in_range(uint32_t start_addr, uint32_t end_ad
     return patched;
 }
 
-/* 2. Scan a memory range in RAM for immediate comparisons against 9199 (0x23EF) or hardcoded 9199 constants
- *    used in XEX/XAM version checks (`cmplwi rX, 0x23EF` = 0x280023EF mask 0xFC00FFFF, or `li/ori ..., 0x23EF`),
- *    and bump 0x23EF -> 0x4497 (17559)! */
+/* Scan a memory range in RAM for immediate comparisons against 9199 (0x23EF)
+ * and bump 0x23EF -> 0x4497 (17559) */
 static int bump_9199_version_immediates(uint32_t start_addr, uint32_t end_addr) {
     int patched = 0;
     volatile uint32_t *p = (volatile uint32_t *)start_addr;
@@ -113,9 +131,8 @@ static int bump_9199_version_immediates(uint32_t start_addr, uint32_t end_addr) 
         uint32_t insn = *p;
         if ((insn & 0xFFFFu) == 0x23EFu) {
             uint32_t op = (insn >> 26) & 0x3Fu;
-            /* Match cmpli (10), cmpi (11), addi (14), ori (24) with immediate 0x23EF (9199) */
             if (op == 10 || op == 11 || op == 14 || op == 24) {
-                *p = (insn & 0xFFFF0000u) | 0x4497u; /* 0x4497 = 17559 */
+                *p = (insn & 0xFFFF0000u) | 0x4497u;
                 flush_icache_word(p);
                 patched++;
             }
@@ -125,8 +142,8 @@ static int bump_9199_version_immediates(uint32_t start_addr, uint32_t end_addr) 
     return patched;
 }
 
-/* 3. Expand a loaded PE module's Export Address Table (EAT) in RAM up to new_max_ordinals,
- *    pointing every missing post-9199 slot to stub_missing_ordinal so static XEX imports resolve! */
+/* Expand a loaded PE module's Export Address Table (EAT) in RAM up to new_max_ordinals,
+ * pointing every missing post-9199 slot to stub_missing_ordinal so static XEX imports resolve! */
 static int expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t new_max_ordinals) {
     if (!image_base) return 0;
     volatile uint8_t *base = (volatile uint8_t *)image_base;
@@ -172,7 +189,7 @@ static int expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32_t ne
     return 1;
 }
 
-/* 4. Spoof exported XboxKrnlVersion in RAM from 9199 to 17559 */
+/* Spoof exported XboxKrnlVersion in RAM from 9199 to 17559 */
 static void spoof_kernel_version(HMODULE krnl) {
     void *p_ver = 0;
     XexGetProcedureAddress(krnl, ORD_XboxKrnlVersion, &p_ver);
@@ -185,7 +202,7 @@ static void spoof_kernel_version(HMODULE krnl) {
     }
 }
 
-/* Visual confirmation on Ring of Light LEDs (amber/orange flash) even if NXE notifications are off */
+/* Visual confirmation on Ring of Light LEDs (4 red LED flash) */
 static void flash_rol_confirm(void) {
     if (!fn_HalSendSMCMessage) return;
     uint8_t cmd[16] = { 0x99, 0x01, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -233,20 +250,19 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL; /* 2.0s settle */
     KeDelayExecutionThread(0, 0, &interval);
 
-    /* Apply ALL compatibility patches dynamically in RAM: */
+    /* 1. Spoof exported XboxKrnlVersion 9199 -> 17559 */
     if (krnl) {
         spoof_kernel_version(krnl);
     }
 
-    /* A. Dynamic pattern scan in xboxkrnl.exe (0x80040000 - 0x80150000):
-     *    Eliminate STATUS_REVISION_MISMATCH (0xC0000059) & bump 9199 (0x23EF) -> 17559 (0x4497) */
+    /* 2. Dynamic pattern scan in xboxkrnl.exe (0x80040000 - 0x80150000) */
     patch_revision_mismatch_in_range(0x80040000, 0x80150000);
     bump_9199_version_immediates(0x80040000, 0x80150000);
 
-    /* B. Expand live PE Export Address Table for xboxkrnl.exe */
+    /* 3. Expand live PE Export Address Table for xboxkrnl.exe */
     expand_module_eat(0x80040000, g_krnl_eat, 1200);
 
-    /* C. Patch XAM in RAM (find live XAM base from LDR_DATA_TABLE_ENTRY +0x18) */
+    /* 4. Patch XAM in RAM + expand XAM EAT */
     if (xam) {
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
         uint32_t xam_size = *(volatile uint32_t *)((uint8_t *)xam + 0x20);
@@ -258,7 +274,11 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
-    /* D. Hook REAL 9199 XexGetProcedureAddress */
+    /* 5. Install Build #8's XAM $SystemUpdate check & update dialog hooks */
+    detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
+    detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
+
+    /* 6. Hook REAL 9199 XexGetProcedureAddress */
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
@@ -268,10 +288,10 @@ void Fh1NotifyThreadC(void *param) {
 
     g_dash_ready = 1;
 
-    /* E. Both Ring-of-Light LED flash AND XNotifyQueueUI toast so you have 100% visual confirmation */
+    /* 7. Visual confirmation via 4-LED Ring of Light flash + toast */
     flash_rol_confirm();
     if (fn_XNotifyQueueUI) {
-        fn_XNotifyQueueUI(14, 0xFF, 1, L"9199->17559 All-In-One Shim Active", 0);
+        fn_XNotifyQueueUI(14, 0xFF, 1, L"9199->17559 Combined Shim Active", 0);
     }
 }
 
