@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,10 +19,20 @@ jobs:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
 
-      - name: Install runtime dependencies for lld-link
+      - name: Provide libxml2.so.2 symlink on Ubuntu 24.04+
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libxml2 zlib1g python3
+          if ! ldconfig -p | grep -q "libxml2.so.2"; then
+            LIBXML=$(find /usr/lib /lib -name "libxml2.so.*" 2>/dev/null | head -n 1)
+            if [ -n "$LIBXML" ]; then
+              sudo ln -sf "$LIBXML" /usr/local/lib/libxml2.so.2
+              sudo ldconfig
+            else
+              sudo apt-get update -qq && sudo apt-get install -y -qq libxml2t64 || sudo apt-get install -y -qq libxml2
+              LIBXML=$(find /usr/lib /lib -name "libxml2.so.*" 2>/dev/null | head -n 1)
+              sudo ln -sf "$LIBXML" /usr/local/lib/libxml2.so.2
+              sudo ldconfig
+            fi
+          fi
 
       - name: Build fh1_9199_shim.xex at 0x92000000
         run: |
