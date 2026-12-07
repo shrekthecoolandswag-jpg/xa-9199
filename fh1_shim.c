@@ -216,7 +216,13 @@ static uint32_t expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32
     }
     __asm__ volatile ("sync" ::: "memory");
 
-    exp_dir[7] = (uint32_t)new_eat - image_base;
+    uint32_t new_eat_rva = (uint32_t)new_eat - image_base;
+    volatile uint32_t *p_size_of_image = (volatile uint32_t *)(base + pe_off + 24 + 56);
+    uint32_t needed_size = new_eat_rva + new_max_ordinals * 4 + 0x1000;
+    if (*p_size_of_image < needed_size) {
+        *p_size_of_image = needed_size;
+    }
+    exp_dir[7] = new_eat_rva;
     exp_dir[5] = new_max_ordinals;
 
     __asm__ volatile (
