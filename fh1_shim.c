@@ -364,57 +364,6 @@ static void flush_log_to_hdd(void)
     }
 }
 
-extern uint8_t g_fh1_krnl_hits[32];
-extern uint8_t g_fh1_xam_hits[32];
-static void write_fh1_hit_log(void)
-{
-    static const uint16_t kords[19] = {781,784,785,786,788,789,792,799,803,804,818,820,821,845,848,849,851,853,855};
-    static const uint16_t xords[30] = {971,972,973,977,1131,1136,1143,1146,1154,1155,1156,1157,1175,1189,1670,2017,2121,2122,2147,2149,2153,2154,2157,2160,2163,2176,2177,2179,2181,2197};
-    char buf[1024];
-    char *p = buf;
-    const char *hdr = "=== FH1 HITS ===\r\n";
-    while (*hdr) *p++ = *hdr++;
-    for (int i = 0; i < 19; i++) {
-        if (g_fh1_krnl_hits[i]) {
-            const char *k = "KRNL "; while (*k) *p++ = *k++;
-            uint32_t v = kords[i]; char tmp[16]; int n = 0;
-            do { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } while (v);
-            while (n--) *p++ = tmp[n];
-            *p++ = '\r'; *p++ = '\n';
-        }
-    }
-    for (int i = 0; i < 30; i++) {
-        if (g_fh1_xam_hits[i]) {
-            const char *x = "XAM  "; while (*x) *p++ = *x++;
-            uint32_t v = xords[i]; char tmp[16]; int n = 0;
-            do { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } while (v);
-            while (n--) *p++ = tmp[n];
-            *p++ = '\r'; *p++ = '\n';
-        }
-    }
-    const char *end = "=== END ===\r\n";
-    while (*end) *p++ = *end++;
-    uint32_t len = (uint32_t)(p - buf);
-
-    const char *paths[3] = { "\\Device\\Mass0\\fh1_log.txt", "\\Device\\Mass1\\fh1_log.txt", "\\Device\\Harddisk0\\Partition1\\fh1_log.txt" };
-    for (int d = 0; d < 3; d++) {
-        ANSI_STRING as;
-        as.Length = (uint16_t)strlen(paths[d]);
-        as.MaximumLength = as.Length + 1;
-        as.Buffer = (char *)paths[d];
-        OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
-        IO_STATUS_BLOCK iosb = {0};
-        HANDLE h = 0;
-        NTSTATUS st = NtCreateFile(&h, 0x40100080 /* GENERIC_WRITE | SYNCHRONIZE */, &oa, &iosb, 0, 0x80, 0, 5 /* FILE_OVERWRITE_IF */, 0x60 /* FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE */);
-        if (st >= 0 && h) {
-            int64_t off = 0;
-            uint32_t wargs[9] = { (uint32_t)h, 0, 0, 0, (uint32_t)&iosb, (uint32_t)buf, len, (uint32_t)&off, 0 };
-            xa_kcall9((void *)NtWriteFile, wargs);
-            NtClose(h);
-        }
-    }
-}
-
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
@@ -489,21 +438,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        /* Wait for Forza Horizon 1 (0x4D5309C9) + 10s, then write hit log with valid ByteOffset */
-    {
-        int dumped = 0;
-        while (!dumped) {
-            int64_t iv = -20000000LL;
-            KeDelayExecutionThread(0, 0, &iv);
-            uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
-            if (tid == 0x4D5309C9) {
-                dumped = 1;
-                int64_t wait10 = -100000000LL;
-                KeDelayExecutionThread(0, 0, &wait10);
-                write_fh1_hit_log();
-            }
-        }
-    }
+        /* one-time setup complete */
 }
 
 }
