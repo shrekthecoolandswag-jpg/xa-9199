@@ -19,5 +19,6 @@ g_krnl_stub_table:
     for _ in range(1200):
         f.write("    .long stub_missing_ordinal\n")
     f.write(".globl g_xam_stub_table\ng_xam_stub_table:\n")
-    for _ in range(2500):
-        f.write("    .long stub_xam_notconn\n")
+    for i in range(2500):
+        # Return 0 (S_OK / NULL) for non-Kinect XAM ordinals (<2100); E_NUI_NOTCONNECTED only for Kinect XamNui* (2100+)
+        f.write(f"    .long {'stub_xam_notconn' if i >= 2100 else 'stub_missing_ordinal'}\n")
