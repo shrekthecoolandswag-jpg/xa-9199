@@ -205,11 +205,6 @@ static uint32_t expand_module_eat(uint32_t image_base, uint32_t *new_eat, uint32
     for (uint32_t i = num_funcs; i < new_max_ordinals; i++) {
         new_eat[i] = stub_table[i] - image_base;
     }
-    if (image_base == 0x80040000 && num_funcs > 401 && new_max_ordinals > 805) {
-        new_eat[798] = new_eat[787] = new_eat[783] = old_eat[398]; /* 799, 788, 784 -> 399 */
-        new_eat[802] = new_eat[788] = new_eat[784] = old_eat[399]; /* 803, 789, 785 -> 400 */
-        new_eat[803] = new_eat[791] = new_eat[785] = old_eat[400]; /* 804, 792, 786 -> 401 */
-    }
 
     for (uint32_t off = 0; off < new_max_ordinals * 4; off += 128) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)new_eat + off) : "memory");
