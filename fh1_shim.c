@@ -306,7 +306,7 @@ static void flush_log_to_hdd(void) {
     static const char path[] = "\\Device\\Harddisk0\\Partition1\\fh1_log.txt";
     ANSI_STRING as = { sizeof(path) - 1, sizeof(path), (char *)path };
     OBJECT_ATTRIBUTES oa = { 0 };
-    oa.object_name = &as;
+    ((void **)&oa)[1] = &as;
     oa.attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
 
     IO_STATUS_BLOCK iosb = { 0 };
