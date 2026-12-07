@@ -2,67 +2,86 @@
 #include <stddef.h>
 #include "detour.h"
 
-#define STATUS_SUCCESS ((int32_t)0x00000000L)
+typedef uint32_t DWORD;
+typedef int32_t  LONG;
+typedef LONG     NTSTATUS;
+typedef void*    HANDLE;
 
-extern int32_t ExCreateThread(
-    void **pHandle,
-    uint32_t dwStackSize,
-    uint32_t *lpThreadId,
-    void *apiThreadStartup,
-    void *lpStartAddress,
-    void *lpParameter,
-    uint32_t dwCreationFlags
+#define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
+
+extern NTSTATUS ExCreateThread(
+    HANDLE* pHandle,
+    DWORD   dwStackSize,
+    DWORD*  lpThreadId,
+    void*   apiThreadStartup,
+    void*   lpStartAddress,
+    void*   lpParameter,
+    DWORD   dwCreationFlags
 );
-extern void XNotifyQueueUI(uint32_t dwType, uint32_t dwUserIndex, uint32_t dwPriority, const uint16_t *pwszStringParam, uint64_t qwParam);
-extern void Sleep(uint32_t dwMilliseconds);
+extern void XNotifyQueueUI(DWORD dwType, DWORD dwUserIndex, DWORD dwPriority, const wchar_t* pwszStringParam, uint64_t qwParam);
+extern void Sleep(DWORD dwMilliseconds);
+extern uint32_t XamGetCurrentTitleId(void);
+
+extern void Fh1GetProcHook(void);
+extern void Fh1SysUpdateHook(void);
+extern void Fh1UpdateDlgHook(void);
+extern void Fh1NotifyThread(void);
 
 #define ADDR_KRNL_VERSION_MISMATCH  0x80076DBC
 #define ADDR_XEX_GET_PROC_ADDR      0x80078008
 #define ADDR_XAM_SYSUPDATE_CHECK    0x8191F498
 #define ADDR_XAM_UPDATE_DIALOG      0x818F8EE8
 
-extern void Fh1GetProcHook(void);
-extern void Fh1SysUpdateHook(void);
-extern void Fh1UpdateDialogHook(void);
-extern void Fh1NotifyThread(void);
+#define DASH_TITLE_ID               0xFFFE07D1
 
-static struct detour d_getproc = { "XexGetProcedureAddress", NULL, {0}, NULL };
-static struct detour d_sysupd  = { "XamSysUpdateCheck", NULL, {0}, NULL };
-static struct detour d_upddlg  = { "XamUpdateDialog", NULL, {0}, NULL };
+static struct detour d_getproc = {0};
+static struct detour d_sysupd  = {0};
+static struct detour d_upddlg  = {0};
+static int g_initialized = 0;
 
-static int32_t __attribute__((naked)) stub_missing_ordinal(void) {
+void xa_log(const char *fmt, ...) {
+    (void)fmt;
+}
+
+static NTSTATUS __attribute__((naked)) stub_missing_ordinal(void) {
     __asm__ volatile (
         "li 3, 0\n\t"
         "blr\n\t"
     );
 }
 
-int32_t Fh1GetProcHookC(void *module, uint32_t ordinal, void **out_addr) {
-    typedef int32_t (*fn_t)(void *, uint32_t, void **);
-    fn_t orig = (fn_t)d_getproc.trampoline;
-    int32_t status = orig(module, ordinal, out_addr);
-    if (status != STATUS_SUCCESS || (out_addr && *out_addr == NULL)) {
-        if (out_addr) {
-            *out_addr = (void *)stub_missing_ordinal;
+NTSTATUS Fh1GetProcHookC(HANDLE module, DWORD ordinal, void** out_addr) {
+    typedef NTSTATUS (*fn_t)(HANDLE, DWORD, void**);
+    fn_t orig = (fn_t)(void*)d_getproc.trampoline;
+    NTSTATUS status = orig(module, ordinal, out_addr);
+
+    /* Never stub missing ordinals for system/dashboard modules during boot!
+       Only return fallback stubs when an actual game title is running. */
+    uint32_t tid = XamGetCurrentTitleId();
+    if (tid != 0 && tid != DASH_TITLE_ID) {
+        if (status != STATUS_SUCCESS || (out_addr && *out_addr == NULL)) {
+            if (out_addr) {
+                *out_addr = (void*)stub_missing_ordinal;
+            }
+            return STATUS_SUCCESS;
         }
-        return STATUS_SUCCESS;
     }
     return status;
 }
 
-uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
+DWORD Fh1SysUpdateHookC(void* r3, void* r4, void* r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
 
-uint32_t Fh1UpdateDialogHookC(void *r3, void *r4, void *r5) {
+DWORD Fh1UpdateDlgHookC(void* r3, void* r4, void* r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
 
 static void patch_kernel_version_check(void) {
-    volatile uint32_t *addr = (volatile uint32_t *)ADDR_KRNL_VERSION_MISMATCH;
-    *addr = 0x38600000;
+    volatile uint32_t* addr = (volatile uint32_t*)ADDR_KRNL_VERSION_MISMATCH;
+    *addr = 0x38600000; /* li r3, 0 */
     __asm__ volatile (
         "dcbst 0, %0\n\t"
         "sync\n\t"
@@ -72,29 +91,31 @@ static void patch_kernel_version_check(void) {
     );
 }
 
-uint32_t Fh1NotifyThreadC(void *param) {
+DWORD Fh1NotifyThreadC(void* param) {
     (void)param;
-    static const uint16_t msg[] = {
-        'F','H','1',' ','9','1','9','9',' ','S','h','i','m',' ','L','o','a','d','e','d', 0
-    };
-    Sleep(3000);
-    XNotifyQueueUI(14, 0xFF, 1, msg, 0);
+    /* Wait until the boot intro finishes and the 9199 NXE dashboard is active */
+    while (XamGetCurrentTitleId() != DASH_TITLE_ID) {
+        Sleep(500);
+    }
+    Sleep(2500);
+
+    /* Install hooks only AFTER the dashboard has booted cleanly */
+    patch_kernel_version_check();
+    detour_install(&d_getproc, "XexGetProc", (void*)ADDR_XEX_GET_PROC_ADDR, (void*)Fh1GetProcHook);
+    detour_install(&d_sysupd,  "SysUpdate",  (void*)ADDR_XAM_SYSUPDATE_CHECK, (void*)Fh1SysUpdateHook);
+    detour_install(&d_upddlg,  "UpdateDlg",  (void*)ADDR_XAM_UPDATE_DIALOG, (void*)Fh1UpdateDlgHook);
+
+    XNotifyQueueUI(14, 0xFF, 1, L"FH1 9199 Shim Loaded", 0);
     return 0;
 }
 
-int DllMainC(void *hinst, uint32_t reason, void *reserved) {
-    (void)hinst; (void)reserved;
-    if (reason == 1) {
-        patch_kernel_version_check();
-        detour_install(&d_getproc, "XexGetProcedureAddress", (void *)ADDR_XEX_GET_PROC_ADDR, (const void *)Fh1GetProcHook);
-        detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
-        detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
-
-        void *hThread = (void *)1;
-        uint32_t threadId = 1;
-        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void *)Fh1NotifyThread, NULL, 0);
+int DllMainC(void* hModule, DWORD ul_reason_for_call, void* lpReserved) {
+    (void)hModule; (void)lpReserved;
+    if (ul_reason_for_call == 1 && !g_initialized) {
+        g_initialized = 1;
+        HANDLE hThread = NULL;
+        DWORD threadId = 0;
+        ExCreateThread(&hThread, 0x4000, &threadId, NULL, (void*)Fh1NotifyThread, NULL, 0);
     }
     return 1;
 }
-
-void xa_log(const char *fmt, ...) { (void)fmt; }
