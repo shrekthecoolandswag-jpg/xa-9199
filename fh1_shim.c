@@ -24,7 +24,7 @@ extern uint32_t XamGetCurrentTitleId(void);
 
 extern void Fh1GetProcHook(void);
 extern void Fh1SysUpdateHook(void);
-extern void Fh1UpdateDlgHook(void);
+extern void Fh1UpdateDialogHook(void);
 extern void Fh1NotifyThread(void);
 
 #define ADDR_KRNL_VERSION_MISMATCH  0x80076DBC
@@ -74,7 +74,7 @@ DWORD Fh1SysUpdateHookC(void* r3, void* r4, void* r5) {
     return 0;
 }
 
-DWORD Fh1UpdateDlgHookC(void* r3, void* r4, void* r5) {
+DWORD Fh1UpdateDialogHookC(void* r3, void* r4, void* r5) {
     (void)r3; (void)r4; (void)r5;
     return 0;
 }
@@ -103,7 +103,7 @@ DWORD Fh1NotifyThreadC(void* param) {
     patch_kernel_version_check();
     detour_install(&d_getproc, "XexGetProc", (void*)ADDR_XEX_GET_PROC_ADDR, (void*)Fh1GetProcHook);
     detour_install(&d_sysupd,  "SysUpdate",  (void*)ADDR_XAM_SYSUPDATE_CHECK, (void*)Fh1SysUpdateHook);
-    detour_install(&d_upddlg,  "UpdateDlg",  (void*)ADDR_XAM_UPDATE_DIALOG, (void*)Fh1UpdateDlgHook);
+    detour_install(&d_upddlg,  "UpdateDlg",  (void*)ADDR_XAM_UPDATE_DIALOG, (void*)Fh1UpdateDialogHook);
 
     XNotifyQueueUI(14, 0xFF, 1, L"FH1 9199 Shim Loaded", 0);
     return 0;
