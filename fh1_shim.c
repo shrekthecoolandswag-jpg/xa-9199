@@ -436,7 +436,8 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
-    /* removed 0x818F8EE8/0x8191F498 hooks that intercepted dash.xex title launch */
+    /* Hook ONLY XamUpdateDialog (0x818F8EE8), leaving 0x8191F498 untouched so XeXMenu still launches cleanly */
+    detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_9199_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
 
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
