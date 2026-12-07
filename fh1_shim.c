@@ -319,7 +319,7 @@ static void flush_log_to_hdd(void) {
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         if (NtCreateFile(&fh, 0x40100080, &oa, &iosb, NULL, 0x80, 1, 0, 0x60) == 0 && fh) {
-            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, buf, pos, NULL) == 0) wrote_any = 1;
+            if (NtWriteFile(fh, NULL, NULL, NULL, &iosb, text_buf, (uint32_t)(p - text_buf), NULL) == 0) wrote_any = 1;
             NtClose(fh);
         }
     }
