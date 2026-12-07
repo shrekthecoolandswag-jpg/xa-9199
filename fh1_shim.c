@@ -427,14 +427,7 @@ void Fh1NotifyThreadC(void *param) {
     }
 
     if (xam) {
-        uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
-        uint32_t xam_size = *(volatile uint32_t *)((uint8_t *)xam + 0x20);
-        g_xam_base = xam_base;
-        if ((xam_base & 0xFF000000) == 0x81000000) {
-            if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
-            patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
-            bump_9199_version_immediates(xam_base, xam_base + xam_size);
-        }
+        g_xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
     }
 
     detour_install(&d_sysupd, "XamSysUpdateCheck", (void *)ADDR_9199_XAM_SYSUPDATE_CHECK, (const void *)Fh1SysUpdateHook);
