@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,6 +18,11 @@ jobs:
         with:
           path: /opt/openxechain/sysroot
           key: oxc-sysroot-v2
+
+      - name: Install runtime dependencies for lld-link
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2 zlib1g python3
 
       - name: Build fh1_9199_shim.xex at 0x92000000
         run: |
@@ -33,7 +38,12 @@ jobs:
             INC_FLAG="-I$DETOUR_DIR"
           fi
 
-          $TC/bin/clang -O2 -Wall -Wno-unused-parameter             -fno-zero-initialized-in-bss -msoft-float             $INC_FLAG             -Wl,/entry:DllMain,/align:0x1000,/base:0x92000000             fh1_thunks.s fh1_shim.c "$DETOUR_DIR/detour.c"             -o out_fh1/fh1_9199_shim.exe
+          $TC/bin/clang -O2 -Wall -Wno-unused-parameter \
+            -fno-zero-initialized-in-bss -msoft-float \
+            $INC_FLAG \
+            -Wl,/entry:DllMain,/align:0x1000,/base:0x92000000 \
+            fh1_thunks.s fh1_shim.c "$DETOUR_DIR/detour.c" \
+            -o out_fh1/fh1_9199_shim.exe
 
           $TC/bin/synthxex-patched -i out_fh1/fh1_9199_shim.exe -o out_fh1/fh1_9199_shim.xex -t sysdll >/dev/null
 
