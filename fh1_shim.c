@@ -453,6 +453,8 @@ void Fh1NotifyThreadC(void *param) {
     }
 }
 
+}
+
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
     if (reason == 1) {
