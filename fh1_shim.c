@@ -710,14 +710,14 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t phys = 0, pool_base = 0;
                     if (p_mmalloc) {
                         typedef uint32_t (*fn_mm3_t)(uint32_t, uint32_t, uint32_t);
-                        phys = ((fn_mm3_t)p_mmalloc)(0u, 0x1000u, 0x40u);
+                        phys = ((fn_mm3_t)p_mmalloc)(0u, 0x1000u, 0x04u);
                     }
                     if (phys == 0u) {
                         void *p_mmex = 0;
                         XexGetProcedureAddress(krnl, 187u, &p_mmex);
                         if (p_mmex) {
                             typedef uint32_t (*fn_mm6_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-                            phys = ((fn_mm6_t)p_mmex)(0u, 0x1000u, 0x40u, 0u, 0xFFFFFFFFu, 0x1000u);
+                            phys = ((fn_mm6_t)p_mmex)(0u, 0x1000u, 0x04u, 0u, 0xFFFFFFFFu, 0x1000u);
                         }
                     }
                     if (phys != 0u && phys < 0x20000000u) pool_base = 0xA0000000u | phys;
