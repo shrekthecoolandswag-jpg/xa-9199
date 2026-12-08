@@ -434,6 +434,22 @@ static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const
 }
 
 static void flush_log_to_hdd(void);
+static struct detour d_getproc = {0};
+NTSTATUS Fh1GetProcHook(void *mod, uint32_t ord, void **out_addr)
+{
+    typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
+    NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
+    if ((st < 0 || !out_addr || !*out_addr) && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) {
+        uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
+        fh1_record_call(0x47505243u, ord, caller, (uint32_t)(uintptr_t)mod, (uint32_t)st, 0x4D5309C9u);
+        if (out_addr) {
+            *out_addr = (void *)(ord >= 2100u ? 0x8007003Cu : 0x80070034u);
+        }
+        return 0;
+    }
+    return st;
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -808,7 +824,7 @@ void Fh1NotifyThreadC(void *param) {
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
-            /* EAT stubs handle all missing ordinals safely */
+            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook);
         }
     }
 
