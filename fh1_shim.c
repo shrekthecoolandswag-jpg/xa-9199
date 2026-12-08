@@ -532,6 +532,11 @@ void Fh1NotifyThreadC(void *param) {
     }
 
     if (krnl) {
+        void *p_li = 0, *p_le = 0;
+        XexGetProcedureAddress(krnl, 408 /* XexLoadImage */, &p_li);
+        XexGetProcedureAddress(krnl, 409 /* XexLoadExecutable */, &p_le);
+        if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
+        if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000, g_krnl_stub_table);
     }
 
