@@ -570,7 +570,9 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
         uint32_t val = rd_be32_u(hdr + 0x1Cu + i * 8u);
         if (hid == 0x000003FFu) { ff_off = val; break; }
     }
-    if (!ff_off || cert_off < 0x40u || cert_off > 0x10000u) return;
+    uint32_t enc_dbg = ff_off ? rd_be32_u(hdr + ff_off + 4u) : 0u;
+    fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_off, ff_off, enc_dbg, 0u); /* AES2 */
+    if (!ff_off || cert_off < 0x40u || cert_off > 0x100000u) return;
 
     uint32_t ff_sz    = rd_be32_u(hdr + ff_off);
     uint16_t enc_type = ((uint16_t)hdr[ff_off + 4u] << 8) | (uint16_t)hdr[ff_off + 5u];
