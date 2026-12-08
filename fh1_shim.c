@@ -5,7 +5,7 @@
 
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
-extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
+extern NTSTATUS Fh1GetProcHook4D(HMODULE module, uint32_t ordinal, void **out_addr);
 extern NTSTATUS Fh1XexpGetProcHook(uint32_t ordinal, HMODULE module, void **out_addr);
 extern uint32_t Fh1HvResolveHook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
 extern uint32_t Fh1Hv18Hook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
@@ -434,7 +434,7 @@ static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const
 }
 
 static void flush_log_to_hdd(void);
-NTSTATUS Fh1GetProcHook(void *mod, uint32_t ord, void **out_addr)
+NTSTATUS Fh1GetProcHook4D(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
@@ -823,7 +823,7 @@ void Fh1NotifyThreadC(void *param) {
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
-            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook);
+            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
         }
     }
 
