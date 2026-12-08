@@ -126,29 +126,25 @@ static inline void wr_le32(volatile void *p, uint32_t v) {
 
 static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_table, uint32_t new_max_ordinals) {
     volatile uint8_t *base = (volatile uint8_t *)image_base;
-    uint32_t raw_pe = *(volatile uint32_t *)(base + 0x3C);
-    uint32_t pe_off = (raw_pe > 0 && raw_pe <= 0x4000) ? raw_pe : __builtin_bswap32(raw_pe);
-    if (pe_off == 0 || pe_off > 0x4000) { fh1_record_call(0x58414D31, raw_pe, 0, 0, 0, 0); return 0; }
+    uint32_t pe_off = rd_le32(base + 0x3C);
+    if (pe_off == 0 || pe_off > 0x4000) return 0;
+    uint16_t nsec   = rd_le16(base + pe_off + 6);
+    uint16_t opt_sz = rd_le16(base + pe_off + 20);
+    uint32_t exp_rva = rd_le32(base + pe_off + 24 + 96);
+    if (!exp_rva || exp_rva >= 0x380000 || nsec == 0 || nsec > 32) {
+        fh1_record_call(0x58414D32, pe_off, nsec, exp_rva, 0, 0);
+        return 0;
+    }
 
-    uint16_t raw_nsec = *(volatile uint16_t *)(base + pe_off + 6);
-    int pe_is_be = (raw_nsec > 0 && raw_nsec <= 32);
-    uint16_t nsec   = pe_is_be ? raw_nsec : __builtin_bswap16(raw_nsec);
-    uint16_t opt_sz = pe_is_be ? *(volatile uint16_t *)(base + pe_off + 20) : rd_le16(base + pe_off + 20);
-    uint32_t exp_rva = pe_is_be ? *(volatile uint32_t *)(base + pe_off + 24 + 96) : rd_le32(base + pe_off + 24 + 96);
-    if (!exp_rva || nsec == 0 || nsec > 32) { fh1_record_call(0x58414D32, pe_off, nsec, exp_rva, 0, 0); return 0; }
-
-    /* Find .reloc (or last section with >= new_max_ordinals * 4 bytes) inside xam.xex existing SizeOfImage */
     uint32_t target_rva = 0, last_rva = 0, last_vsz = 0;
     volatile uint8_t *sec = base + pe_off + 24 + opt_sz;
     for (uint16_t i = 0; i < nsec; i++, sec += 40) {
-        uint32_t vsz = pe_is_be ? *(volatile uint32_t *)(sec + 8)  : rd_le32(sec + 8);
-        uint32_t rva = pe_is_be ? *(volatile uint32_t *)(sec + 12) : rd_le32(sec + 12);
-        if (vsz >= new_max_ordinals * 4) {
+        uint32_t vsz = rd_le32(sec + 8);
+        uint32_t rva = rd_le32(sec + 12);
+        if (rva < 0x380000 && vsz >= new_max_ordinals * 4) {
             last_rva = rva;
             last_vsz = vsz;
-        }
-        if (sec[0] == '.' && sec[1] == 'r' && sec[2] == 'e' && sec[3] == 'l' && sec[4] == 'o' && sec[5] == 'c') {
-            if (vsz >= new_max_ordinals * 4) {
+            if (sec[0] == '.' && sec[1] == 'r' && sec[2] == 'e' && sec[3] == 'l' && sec[4] == 'o' && sec[5] == 'c') {
                 target_rva = rva;
                 break;
             }
@@ -158,13 +154,10 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
     if (!target_rva) { fh1_record_call(0x58414D33, nsec, exp_rva, last_vsz, 0, 0); return 0; }
 
     volatile uint32_t *exp_dir = (volatile uint32_t *)(base + exp_rva);
-    uint32_t raw_nf = exp_dir[5];
-    uint32_t le_nf  = __builtin_bswap32(raw_nf);
-    int dir_is_be   = (raw_nf > 0 && raw_nf < 2000);
-    uint32_t num_funcs   = dir_is_be ? raw_nf : le_nf;
-    uint32_t old_eat_rva = dir_is_be ? exp_dir[7] : __builtin_bswap32(exp_dir[7]);
+    uint32_t num_funcs   = rd_le32(&exp_dir[5]);
+    uint32_t old_eat_rva = rd_le32(&exp_dir[7]);
     if (num_funcs == 0 || num_funcs >= new_max_ordinals) {
-        fh1_record_call(0x58414D34, exp_rva, target_rva, raw_nf, le_nf, 0);
+        fh1_record_call(0x58414D34, exp_rva, target_rva, num_funcs, old_eat_rva, 0);
         return num_funcs;
     }
 
@@ -183,13 +176,8 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
     }
     __asm__ volatile ("sync" ::: "memory");
 
-    if (dir_is_be) {
-        exp_dir[7] = target_rva;
-        exp_dir[5] = new_max_ordinals;
-    } else {
-        wr_le32(&exp_dir[7], target_rva);
-        wr_le32(&exp_dir[5], new_max_ordinals);
-    }
+    wr_le32(&exp_dir[7], target_rva);
+    wr_le32(&exp_dir[5], new_max_ordinals);
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
     fh1_record_call(0x58414D4F /* XAMO */, num_funcs, target_rva, old_eat_rva, 0, 0);
     return num_funcs;
