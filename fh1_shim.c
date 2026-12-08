@@ -130,20 +130,17 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
     if (pe_off == 0 || pe_off > 0x4000) return 0;
     uint16_t nsec   = rd_le16(base + pe_off + 6);
     uint16_t opt_sz = rd_le16(base + pe_off + 20);
-    uint32_t exp_rva = rd_le32(base + pe_off + 24 + 96);
-    if (!exp_rva || exp_rva >= 0x380000 || nsec == 0 || nsec > 32) {
-        fh1_record_call(0x58414D32, pe_off, nsec, exp_rva, 0, 0);
-        return 0;
-    }
+    uint32_t size_of_image = rd_le32(base + pe_off + 24 + 56);
+    if (size_of_image < 0x100000 || size_of_image > 0x800000) size_of_image = 0x450000;
 
-    uint32_t target_rva = 0, last_rva = 0, last_vsz = 0;
+    /* Find .reloc inside xam.xex existing SizeOfImage */
+    uint32_t target_rva = 0, last_rva = 0;
     volatile uint8_t *sec = base + pe_off + 24 + opt_sz;
-    for (uint16_t i = 0; i < nsec; i++, sec += 40) {
+    for (uint16_t i = 0; i < nsec && i < 32; i++, sec += 40) {
         uint32_t vsz = rd_le32(sec + 8);
         uint32_t rva = rd_le32(sec + 12);
-        if (rva < 0x380000 && vsz >= new_max_ordinals * 4) {
+        if (rva < size_of_image && vsz >= new_max_ordinals * 4) {
             last_rva = rva;
-            last_vsz = vsz;
             if (sec[0] == '.' && sec[1] == 'r' && sec[2] == 'e' && sec[3] == 'l' && sec[4] == 'o' && sec[5] == 'c') {
                 target_rva = rva;
                 break;
@@ -151,14 +148,28 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
         }
     }
     if (!target_rva) target_rva = last_rva;
-    if (!target_rva) { fh1_record_call(0x58414D33, nsec, exp_rva, last_vsz, 0, 0); return 0; }
+    if (!target_rva) { fh1_record_call(0x58414D33, nsec, size_of_image, 0, 0, 0); return 0; }
 
-    volatile uint32_t *exp_dir = (volatile uint32_t *)(base + exp_rva);
-    uint32_t num_funcs   = rd_le32(&exp_dir[5]);
-    uint32_t old_eat_rva = rd_le32(&exp_dir[7]);
-    if (num_funcs == 0 || num_funcs >= new_max_ordinals) {
-        fh1_record_call(0x58414D34, exp_rva, target_rva, num_funcs, old_eat_rva, 0);
-        return num_funcs;
+    /* Locate IMAGE_EXPORT_DIRECTORY in xam.xex (Base=1, NumberOfFunctions in 950..1020) */
+    volatile uint32_t *exp_dir = 0;
+    int dir_is_be = 0;
+    uint32_t num_funcs = 0, old_eat_rva = 0;
+    for (uint32_t rva = 0x1000; rva + 40 <= size_of_image; rva += 4) {
+        volatile uint32_t *cand = (volatile uint32_t *)(base + rva);
+        uint32_t b_base = cand[4], b_nf = cand[5], b_eat = cand[7];
+        if (b_base == 1 && b_nf >= 950 && b_nf <= 1020 && b_eat >= 0x1000 && b_eat + b_nf * 4 <= size_of_image) {
+            exp_dir = cand; dir_is_be = 1; num_funcs = b_nf; old_eat_rva = b_eat; break;
+        }
+        uint32_t l_base = __builtin_bswap32(b_base), l_nf = __builtin_bswap32(b_nf), l_eat = __builtin_bswap32(b_eat);
+        if (l_base == 1 && l_nf >= 950 && l_nf <= 1020 && l_eat >= 0x1000 && l_eat + l_nf * 4 <= size_of_image) {
+            exp_dir = cand; dir_is_be = 0; num_funcs = l_nf; old_eat_rva = l_eat; break;
+        }
+    }
+    if (!exp_dir) {
+        uint32_t exp_rva = rd_le32(base + pe_off + 24 + 96);
+        volatile uint32_t *ed = (volatile uint32_t *)(base + exp_rva);
+        fh1_record_call(0x58414D34, exp_rva, ed[4], ed[5], ed[7], 0);
+        return 0;
     }
 
     volatile uint32_t *old_eat = (volatile uint32_t *)(base + old_eat_rva);
@@ -176,10 +187,15 @@ static uint32_t expand_xam_eat_in_reloc(uint32_t image_base, uint32_t *stub_tabl
     }
     __asm__ volatile ("sync" ::: "memory");
 
-    wr_le32(&exp_dir[7], target_rva);
-    wr_le32(&exp_dir[5], new_max_ordinals);
+    if (dir_is_be) {
+        exp_dir[7] = target_rva;
+        exp_dir[5] = new_max_ordinals;
+    } else {
+        wr_le32(&exp_dir[7], target_rva);
+        wr_le32(&exp_dir[5], new_max_ordinals);
+    }
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
-    fh1_record_call(0x58414D4F /* XAMO */, num_funcs, target_rva, old_eat_rva, 0, 0);
+    fh1_record_call(0x58414D4F /* XAMO */, (uint32_t)exp_dir - image_base, num_funcs, target_rva, old_eat_rva, 0);
     return num_funcs;
 }
 
