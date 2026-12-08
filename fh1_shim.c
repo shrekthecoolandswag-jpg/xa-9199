@@ -105,7 +105,7 @@ void fh1_record_call(uint32_t mod, uint32_t ord, uint32_t lr, uint32_t r3, uint3
         g_fh1_log.entries[idx].r3  = r3;
         g_fh1_log.entries[idx].r4  = r4;
         g_fh1_log.entries[idx].r5  = r5;
-        g_fh1_log.entries[idx].tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
+        g_fh1_log.entries[idx].tid = 0;
         __asm__ volatile ("lwsync" ::: "memory");
         g_fh1_log.count = idx + 1;
     }
@@ -164,9 +164,21 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+    int patched = 0;
+    if (r3 >= 0x80000000u && r4 >= 0x100u && r4 <= 0x40000u && (r3 & 3u) == 0) {
+        volatile uint32_t *hdr = (volatile uint32_t *)r3;
+        uint32_t words = r4 >> 2;
+        for (uint32_t i = 0; i < words; i++) {
+            if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
+                hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
+                __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&hdr[i]) : "memory");
+                patched++;
+            }
+        }
+    }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
-    if (res == 0xC0000059u) {
-        fh1_record_call(0x48563138 /* HV18 */, res, r3, r4, r5, r6);
+    if (patched || res != 0) {
+        fh1_record_call(0x48563138 /* HV18 */, res, (uint32_t)patched, r3, r4, r5);
     }
     return res;
 }
