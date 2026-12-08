@@ -631,9 +631,9 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t hv18_va = va + 0x10u;
                     uint32_t stub18_va = 0, stub17_va = 0;
                     int redirected = 0, redir18 = 0;
-                    extern void *ExAllocatePool(uint32_t size);
-                    void *p_exalloc = (void *)ExAllocatePool;
-                    uint32_t va_alloc = (uint32_t)ExAllocatePool(0x1000u);
+                    detour_install(&d_upddlg, "XamUpdateDialog", (void *)ADDR_9199_XAM_UPDATE_DIALOG, (const void *)Fh1UpdateDialogHook);
+                    void *p_exalloc = (void *)ADDR_9199_XAM_UPDATE_DIALOG;
+                    uint32_t va_alloc = ADDR_9199_XAM_UPDATE_DIALOG + 0x18u;
                     uint32_t pool_base = va_alloc;
                     fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_exalloc, va, hv18_va, va_alloc);
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
@@ -690,7 +690,6 @@ void Fh1NotifyThreadC(void *param) {
     }
 
     /* Keep 0x8191F498 (XamLoaderLaunchTitle) untouched; return 1 from XamUpdateDialog (0x818F8EE8) to proceed */
-    detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
 
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
