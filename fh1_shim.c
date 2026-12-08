@@ -551,7 +551,7 @@ __asm__(
 "  li 12, 0x0048\n"
 "  beq 8f\n"
 "  cmplwi 11, 2181\n"
-"  li 12, 0x0050\n"
+"  li 12, 0x003C\n"
 "  beq 8f\n"
 "  cmplwi 11, 2100\n"
 "  li 12, 0x0034\n"
@@ -737,33 +737,32 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t pool_base = 0x80070030u;
                     uint32_t n18 = (uint32_t)(fh1_asm_hv18_end - fh1_asm_hv18_start);
                     uint32_t n17 = (uint32_t)(fh1_asm_hv17_end - fh1_asm_hv17_start);
-                    fh1_record_call(0x504F4F4C, pool_base, (21u + n18 + n17) * 4u, va, hv18_va, n18);
-                    if (*(volatile uint32_t *)hv18_va == 0x38000018u && (21u + n18 + n17) <= 95u) {
+                    fh1_record_call(0x504F4F4C, pool_base, (8u + n18 + n17) * 4u, va, hv18_va, n18);
+                    if (*(volatile uint32_t *)hv18_va == 0x38000018u && (8u + n18 + n17) <= 95u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *pool = (volatile uint32_t *)pool_base;
+                        for (uint32_t z = 0; z < 5u; z++) ((volatile uint32_t *)0x80070198u)[z] = 0u;
                         pool[0] = 0x48000000u;
                         pool[1] = 0x38600000u; pool[2] = 0x4E800020u; /* +0x04 = 0x80070034: stub_miss */
                         pool[3] = 0x3C608007u; pool[4] = 0x6063048Fu; pool[5] = 0x4E800020u; /* +0x0C = 0x8007003C: stub_nui */
                         pool[6] = 0x38600001u; pool[7] = 0x4E800020u; /* +0x18 = 0x80070048: stub_one */
-                        const uint32_t c2181[13] = {0x3D608007u,0x616B048Fu,0x2B030000u,0x419A0020u,0x39400000u,0x91430000u,0x91430004u,0x91430008u,0x9163000Cu,0x91430010u,0x91430014u,0x7D635B78u,0x4E800020u};
-                        for (uint32_t i = 0; i < 13u; i++) pool[8u + i] = c2181[i]; /* +0x20 = 0x80070050: stub_2181 */
-                        stub18_va = pool_base + 21u * 4u;
+                        stub18_va = pool_base + 8u * 4u;
                         for (uint32_t i = 0; i < n18; i++) {
                             uint32_t w = fh1_asm_hv18_start[i];
                             if (w == 0x48000000u) {
                                 int32_t rel = (int32_t)(hv18_va - (stub18_va + i * 4u));
                                 w = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu);
                             }
-                            pool[21u + i] = w;
+                            pool[8u + i] = w;
                         }
-                        stub17_va = pool_base + (21u + n18) * 4u;
+                        stub17_va = pool_base + (8u + n18) * 4u;
                         for (uint32_t i = 0; i < n17; i++) {
                             uint32_t w = fh1_asm_hv17_start[i];
                             if (w == 0x48000001u) {
                                 int32_t rel = (int32_t)(va - (stub17_va + i * 4u));
                                 w = 0x48000001u | ((uint32_t)rel & 0x03FFFFFCu);
                             }
-                            pool[21u + n18 + i] = w;
+                            pool[8u + n18 + i] = w;
                         }
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
