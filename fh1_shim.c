@@ -161,6 +161,24 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
+static uint32_t g_hv16_addr = 0;
+extern uint32_t Fh1Hv16Hook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
+uint32_t Fh1Hv16HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
+    typedef uint32_t (*fn_hv_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t res = ((fn_hv_t)g_hv16_addr)(r3, r4, r5, r6);
+    if (g_fh1_launched && r4 > 0u && r4 < 0x20000000u) {
+        volatile uint32_t *tkey_dst = (volatile uint32_t *)((0x80000000u | r4) + 0x148u);
+        uint32_t orig_w0 = tkey_dst[0];
+        tkey_dst[0] = 0x36F44C67u;
+        tkey_dst[1] = 0xC8028540u;
+        tkey_dst[2] = 0xA38C713Fu;
+        tkey_dst[3] = 0x41AF880Au;
+        __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(tkey_dst) : "memory");
+        fh1_record_call(0x544B4559u, r4, orig_w0, tkey_dst[0], res, 0u);
+    }
+    return res;
+}
+
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
@@ -670,37 +688,30 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
     int is_cd = (name && name[0] == '\\' && name[8] == 'C');
-    uint32_t saved_a2fc = 0u;
+    uint32_t saved_68a4 = 0u;
     if (is_cd) {
         g_fh1_launched = 1;
-        volatile uint32_t *call_site = (volatile uint32_t *)0x800BA2FCu;
+        g_hv16_addr = 0x80076228u;
+        volatile uint32_t *call_site = (volatile uint32_t *)0x800768A4u;
         uint32_t stub_va = 0x800701E0u;
-        uint32_t key_va  = 0x800701F0u;
         volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
-        volatile uint32_t *k_ptr  = (volatile uint32_t *)key_va;
-        if ((*call_site & 0xFC000003u) == 0x48000001u) {
-            int32_t orig_off = (int32_t)(*call_site & 0x03FFFFFCu);
-            if (orig_off & 0x02000000) orig_off |= (int32_t)0xFC000000u;
-            uint32_t orig_aeskey = 0x800BA2FCu + (uint32_t)orig_off;
-            k_ptr[0] = 0x36F44C67u;
-            k_ptr[1] = 0xC8028540u;
-            k_ptr[2] = 0xA38C713Fu;
-            k_ptr[3] = 0x41AF880Au;
-            st_ptr[0] = 0x3C808007u; /* lis r4, 0x8007 */
-            st_ptr[1] = 0x608401F0u; /* ori r4, r4, 0x01F0 */
-            int32_t tail_rel = (int32_t)(orig_aeskey - (stub_va + 8u));
-            st_ptr[2] = 0x48000000u | ((uint32_t)tail_rel & 0x03FFFFFCu);
+        if (*call_site == 0x4BFFF985u) {
+            uint32_t dst = (uint32_t)(uintptr_t)Fh1Hv16Hook;
+            st_ptr[0] = 0x3D600000u | ((dst >> 16) & 0xFFFFu);
+            st_ptr[1] = 0x616B0000u | (dst & 0xFFFFu);
+            st_ptr[2] = 0x7D6903A6u;
+            st_ptr[3] = 0x4E800420u;
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub_va) : "memory");
-            saved_a2fc = *call_site;
-            int32_t nrel = (int32_t)(stub_va - 0x800BA2FCu);
+            saved_68a4 = *call_site;
+            int32_t nrel = (int32_t)(stub_va - 0x800768A4u);
             *call_site = 0x48000001u | ((uint32_t)nrel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
         }
     }
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
-    if (saved_a2fc != 0u) {
-        volatile uint32_t *call_site = (volatile uint32_t *)0x800BA2FCu;
-        *call_site = saved_a2fc;
+    if (saved_68a4 != 0u) {
+        volatile uint32_t *call_site = (volatile uint32_t *)0x800768A4u;
+        *call_site = saved_68a4;
         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
     }
     uint32_t caller_lr = (uint32_t)(uintptr_t)__builtin_return_address(0);
