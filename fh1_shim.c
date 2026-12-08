@@ -52,6 +52,13 @@ static volatile uint32_t g_xam_base = 0;
 static uint32_t g_krnl_eat[1200] = {1};
 static uint32_t g_xam_eat[2500]  = {1};
 
+    {
+        volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
+        if (mb[0] != 0u) {
+            fh1_record_call(0x4D495353u, mb[0], mb[1], mb[2], mb[3], mb[4]);
+            mb[0] = 0u;
+        }
+    }
 /* Live trace ring buffer in RAM (magic "FH1L") + flushed periodically to Hdd:\fh1_log.txt */
 struct fh1_call_entry {
     uint32_t seq;
@@ -525,6 +532,15 @@ __asm__(
 "  cmpwi 3, 0\n"
 "  bge 9f\n"
 "  rlwinm 11, 29, 0, 16, 31\n"
+"  lis 12, 0x8007\n"
+"  lwz 10, 0x0198(12)\n"
+"  andi. 10, 10, 3\n"
+"  slwi 10, 10, 2\n"
+"  addi 10, 10, 0x019C\n"
+"  stwx 11, 12, 10\n"
+"  lwz 10, 0x0198(12)\n"
+"  addi 10, 10, 1\n"
+"  stw 10, 0x0198(12)\n"
 "  cmplwi 11, 799\n"
 "  blt 5f\n"
 "  cmplwi 11, 804\n"
