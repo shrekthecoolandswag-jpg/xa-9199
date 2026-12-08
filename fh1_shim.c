@@ -752,7 +752,10 @@ void Fh1NotifyThreadC(void *param) {
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
-                    stub18_va = 0u;
+                    if (*(volatile uint32_t *)0x800769DCu == 0x4182001Cu) {
+                        *(volatile uint32_t *)0x800769DCu = 0x4800001Cu;
+                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(0x800769DCu) : "memory");
+                    }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
