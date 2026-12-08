@@ -658,9 +658,30 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t stub17_va = (uint32_t)&xa_trampolines[0];
                     {
                         volatile uint32_t *q = (volatile uint32_t *)stub17_va;
-                        uint32_t s_miss = g_krnl_stub_table[0];
-                        uint32_t s_2181 = g_xam_stub_table[2180];
-                        uint32_t s_nui  = g_xam_stub_table[2100];
+                        /* Place title-callable stubs inside xboxkrnl.exe executable .text (0x800763EC..0x80076418) so title NX never faults! */
+                        volatile uint32_t *kstub = (volatile uint32_t *)0x800763ECu;
+                        /* kstub[0..1] = 0x800763EC: s_miss -> li r3, 0; blr */
+                        kstub[0]  = 0x38600000u; /* li r3, 0 */
+                        kstub[1]  = 0x4E800020u; /* blr */
+                        /* kstub[2..4] = 0x800763F4: s_nui -> lis r3, 0x8007; ori r3, r3, 0x048F; blr */
+                        kstub[2]  = 0x3C608007u; /* lis r3, 0x8007 */
+                        kstub[3]  = 0x6063048Fu; /* ori r3, r3, 0x048F (E_NUI_NOTCONNECTED) */
+                        kstub[4]  = 0x4E800020u; /* blr */
+                        /* kstub[5..10] = 0x80076400: s_2181 -> if (r4) *(u32*)r4 = 0; return 0 */
+                        kstub[5]  = 0x2B040000u; /* cmplwi cr6, r4, 0 */
+                        kstub[6]  = 0x419A000Cu; /* beq cr6, +12 (kstub[9]) */
+                        kstub[7]  = 0x39600000u; /* li r11, 0 */
+                        kstub[8]  = 0x91640000u; /* stw r11, 0(r4) */
+                        kstub[9]  = 0x38600000u; /* li r3, 0 */
+                        kstub[10] = 0x4E800020u; /* blr */
+                        for (uint32_t off = 0; off < 12u * 4u; off += 32u) {
+                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)kstub + off) : "memory");
+                        }
+                        __asm__ volatile ("sync\n\tisync" ::: "memory");
+
+                        uint32_t s_miss = 0x800763ECu;
+                        uint32_t s_nui  = 0x800763F4u;
+                        uint32_t s_2181 = 0x80076400u;
                         /* Save LR + r29..r31 in 0x30-byte stack frame so hypervisor sc cannot clobber LR/mod/ord! */
                         q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
                         q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
