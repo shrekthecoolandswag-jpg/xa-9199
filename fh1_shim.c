@@ -563,7 +563,11 @@ void Fh1CrashFlushC(void) {
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
-    NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
+    const char *load_name = name;
+    if (name && name[0] == '\\' && name[8] == 'C' && (name[15] == 'd' || name[15] == 'D')) {
+        load_name = "\\Device\\Mass0\\fh1_unpacked.xex";
+    }
+    NTSTATUS st = ((fn_t)d_loadimg.trampoline)(load_name, flags, min_ver, mod);
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
