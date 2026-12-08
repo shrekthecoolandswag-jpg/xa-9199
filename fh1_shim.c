@@ -603,7 +603,9 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         if (st >= 0) {
             HMODULE h = (mod && *mod) ? *mod : 0;
-            if (!h) XexGetModuleHandle(0, &h);
+            const char *tail = name;
+            for (const char *p = name; *p; p++) { if (*p == '\\') tail = p + 1; }
+            if (!h && *tail) XexGetModuleHandle(tail, &h);
             if (h) Fh1DecryptLoadedModule(h);
         }
         uint32_t n = g_hv17_cnt;
