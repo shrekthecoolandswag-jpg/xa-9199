@@ -539,6 +539,84 @@ void Fh1CrashFlushC(void) {
     flush_log_to_hdd();
 }
 
+typedef void (*pfnStackAttach)(void *proc, uint8_t *apc_state);
+typedef void (*pfnStackDetach)(uint8_t *apc_state);
+typedef void (*pfnAesKey)(void *state, const uint8_t *key);
+typedef void (*pfnAesCbc)(const void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt);
+
+static void fh1_decrypt_pal_image_in_ram(void) {
+    HMODULE krnl = 0;
+    void *p_att = 0, *p_det = 0, *p_akey = 0, *p_acbc = 0;
+    XexGetModuleHandle("xboxkrnl.exe", &krnl);
+    if (!krnl || !g_pfn_mmp) return;
+    XexGetProcedureAddress(krnl, 107, &p_att);
+    XexGetProcedureAddress(krnl, 108, &p_det);
+    XexGetProcedureAddress(krnl, 354, &p_akey);
+    XexGetProcedureAddress(krnl, 356, &p_acbc);
+    if (!p_att || !p_det || !p_akey || !p_acbc) return;
+
+    uint32_t ldr_va = *(volatile uint32_t *)0x8014CF94u;
+    if (!ldr_va) return;
+    uint32_t lph = g_pfn_mmp((void *)ldr_va);
+    if (!lph || lph >= 0x20000000u) return;
+
+    uint32_t *ldr = (uint32_t *)(0x80000000u | lph);
+    void *target_proc = 0;
+    for (int k = 0; k < 64; k++) {
+        uint32_t cand = ldr[k];
+        if ((cand & 0xF0000000u) == 0x80000000u && (cand & 3u) == 0u) {
+            uint32_t cph = g_pfn_mmp((void *)cand);
+            if (cph && cph < 0x20000000u && *(volatile uint8_t *)(0x80000000u | cph) == 3u) {
+                target_proc = (void *)cand;
+                break;
+            }
+        }
+    }
+    if (!target_proc) {
+        fh1_record_call(0x44454352u, 1u, ldr_va, 0u, 0u, 0u);
+        return;
+    }
+
+    uint8_t apc[64] = {0};
+    ((pfnStackAttach)p_att)(target_proc, apc);
+
+    uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
+    uint32_t before_w = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)(0x80000000u | ph0) : 0u;
+    uint32_t after_w = before_w, ep_w = 0u;
+
+    if (ph0 && ph0 < 0x20000000u && before_w != 0x4D5A9000u) {
+        static const uint8_t tkey[16] = {
+            0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
+            0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+        };
+        static const uint32_t blk_va[4]  = { 0x82000000u, 0x823E0000u, 0x83508000u, 0x83520000u };
+        static const uint32_t blk_len[4] = { 0x003D8000u, 0x00F00000u, 0x00010000u, 0x000F8000u };
+        uint8_t ksched[512] = {0};
+        uint8_t iv[16] = {0};
+        uint8_t next_iv[16] = {0};
+        ((pfnAesKey)p_akey)(ksched, tkey);
+
+        for (int b = 0; b < 4; b++) {
+            uint8_t *p = (uint8_t *)blk_va[b];
+            uint32_t len = blk_len[b];
+            for (int j = 0; j < 16; j++) next_iv[j] = p[len - 16u + (uint32_t)j];
+            ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
+            for (int j = 0; j < 16; j++) iv[j] = next_iv[j];
+            for (uint32_t off = 0; off < len; off += 128u) {
+                __asm__ volatile ("dcbst 0, %0
+	icbi 0, %0" : : "r"(p + off) : "memory");
+            }
+        }
+        __asm__ volatile ("sync
+	isync" ::: "memory");
+        after_w = *(volatile uint32_t *)0x82000000u;
+        ep_w = *(volatile uint32_t *)0x82A6FBC0u;
+    }
+
+    ((pfnStackDetach)p_det)(apc);
+    fh1_record_call(0x44454352u, ph0, before_w, after_w, ep_w, 0u);
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -547,6 +625,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, 0u, 0u);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
+        if (st >= 0) fh1_decrypt_pal_image_in_ram();
         uint32_t ep_va = 0u, ep_op = 0u;
         if (g_pfn_mmp) {
             uint32_t pe_ph = g_pfn_mmp((void *)0x82000000u);
