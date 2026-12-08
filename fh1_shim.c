@@ -553,13 +553,6 @@ void Fh1EntryProbeC(void) {
     ((void (*)(void))d_ep.trampoline)();
 }
 
-static struct detour d_ep = {0};
-extern void Fh1EntryProbe(void);
-void Fh1EntryProbeC(void) {
-    fh1_record_call(0x45503030u, 0u, 0u, 0u, 0u, 0u);
-    ((void (*)(void))d_ep.trampoline)();
-}
-
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -591,37 +584,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             }
         }
         fh1_record_call(0x45505641u, (uint32_t)st, ldr_va, ep_va, ep_op, 0u);
-        uint32_t ep_va = 0u, ep_op = 0u;
-        HMODULE h = (mod && *mod) ? *mod : 0;
-        if (st >= 0 && h) {
-            uint32_t *ldr = (uint32_t *)h;
-            uint32_t hdr_va = 0u;
-            typedef uint32_t (*pfnMmPhys)(void *);
-            HMODULE krnl = 0; void *p_mmp = 0;
-            XexGetModuleHandle("xboxkrnl.exe", &krnl);
-            if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
-            for (int k = 12; k <= 26 && p_mmp; k++) {
-                uint32_t cand = ldr[k];
-                if ((cand & 0xF0000000u) == 0x80000000u && (cand & 3u) == 0u) {
-                    uint32_t ph = ((pfnMmPhys)p_mmp)((void *)cand);
-                    if (ph && ph < 0x20000000u && *(volatile uint32_t *)(0x80000000u | ph) == 0x58455832u) { hdr_va = 0x80000000u | ph; break; }
-                }
-            }
-            if (hdr_va) {
-                uint8_t *hdr = (uint8_t *)hdr_va;
-                uint32_t cnt = ((uint32_t)hdr[20]<<24)|((uint32_t)hdr[21]<<16)|((uint32_t)hdr[22]<<8)|hdr[23];
-                for (uint32_t i = 0; i < cnt && i < 200u; i++) {
-                    uint32_t hid = ((uint32_t)hdr[24+i*8]<<24)|((uint32_t)hdr[25+i*8]<<16)|((uint32_t)hdr[26+i*8]<<8)|hdr[27+i*8];
-                    uint32_t val = ((uint32_t)hdr[28+i*8]<<24)|((uint32_t)hdr[29+i*8]<<16)|((uint32_t)hdr[30+i*8]<<8)|hdr[31+i*8];
-                    if (hid == 0x00010100u) { ep_va = val; break; }
-                }
-            }
-            if (ep_va >= 0x82000000u && ep_va < 0x84000000u) {
-                ep_op = *(volatile uint32_t *)ep_va;
-                detour_install(&d_ep, "Fh1Entry", (void *)ep_va, (const void *)Fh1EntryProbe);
-            }
-        }
-        fh1_record_call(0x45505641u, (uint32_t)st, (uint32_t)(uintptr_t)h, ep_va, ep_op, 0u);
+
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
         for (uint32_t i = 0; i < n; i++) {
