@@ -652,8 +652,8 @@ void Fh1NotifyThreadC(void *param) {
                         for (uint32_t i = 0; i < 13u; i++) pool[8u + i] = c2181[i];
                         int32_t rel18 = (int32_t)(hv18_va - (stub18_va + 24u * 4u));
                         const uint32_t ch18[25] = {
-                            0x3D605845u,0x616B5832u,0x7C6A1B78u,0x5549003Cu,
-                            0x2F098000u,0x4198000Cu,0x2F09C000u,0x40980044u,
+                            0x3D605845u,0x616B5832u,0x7C6A1B78u,0x5549273Eu,
+                            0x2B090008u,0x419A000Cu,0x2B09000Au,0x409A0044u,
                             0x818A0000u,0x7C0C5800u,0x40820038u,0x39200100u,
                             0x7D2903A6u,0x3D60203Cu,0x616BD600u,0x818A0000u,
                             0x7C0C5800u,0x40820010u,0x3D802023u,0x618CEF00u,
@@ -666,15 +666,15 @@ void Fh1NotifyThreadC(void *param) {
                         const uint32_t ch17[48] = {
                             0x7D8802A6u,0x9181FFF8u,0xFBC1FFE8u,0xFBE1FFF0u,
                             0x9421FFD0u,0x7C7F1B78u,0x7C9E2378u,0x48000001u | ((uint32_t)c17a & 0x03FFFFFCu),
-                            0x2B030000u,0x409A0084u,0x54BD043Eu,0x2B0D031Fu,
-                            0x409A000Cu,0x38A0018Fu,0x48000020u,0x2B0D0323u,
-                            0x409A000Cu,0x38A00190u,0x48000010u,0x2B0D0324u,
+                            0x2B030000u,0x409A0084u,0x54AB043Eu,0x2B0B031Fu,
+                            0x409A000Cu,0x38A0018Fu,0x48000020u,0x2B0B0323u,
+                            0x409A000Cu,0x38A00190u,0x48000010u,0x2B0B0324u,
                             0x409A0010u,0x38A00191u,0x7FE3FB78u,0x7FC4F378u,
                             0x48000001u | ((uint32_t)c17b & 0x03FFFFFCu),0x48000044u,
-                            0x2B0D034Du,0x409A0010u,0x3C600000u | ((s_one >> 16) & 0xFFFFu),
-                            0x60630000u | (s_one & 0xFFFFu),0x48000030u,0x2B0D0885u,
+                            0x2B0B034Du,0x409A0010u,0x3C600000u | ((s_one >> 16) & 0xFFFFu),
+                            0x60630000u | (s_one & 0xFFFFu),0x48000030u,0x2B0B0885u,
                             0x409A0010u,0x3C600000u | ((s_2181 >> 16) & 0xFFFFu),
-                            0x60630000u | (s_2181 & 0xFFFFu),0x4800001Cu,0x2B0D0834u,
+                            0x60630000u | (s_2181 & 0xFFFFu),0x4800001Cu,0x2B0B0834u,
                             0x3C600000u | ((s_miss >> 16) & 0xFFFFu),0x60630000u | (s_miss & 0xFFFFu),
                             0x4198000Cu,0x3C600000u | ((s_nui >> 16) & 0xFFFFu),
                             0x60630000u | (s_nui & 0xFFFFu),0x38210030u,0x8181FFF8u,
