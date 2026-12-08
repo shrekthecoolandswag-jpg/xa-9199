@@ -449,6 +449,76 @@ NTSTATUS Fh1GetProcHook4D(void *mod, uint32_t ord, void **out_addr)
     return st;
 }
 
+static struct detour d_imgdata = {0};
+static struct detour d_imgptbl = {0};
+typedef void (*pfnXeCryptAesKey)(void *state, const uint8_t *key);
+typedef void (*pfnXeCryptAesCbc)(const void *state, const uint8_t *inp, uint32_t len, uint8_t *outp, uint8_t *feed, uint32_t encrypt);
+static pfnXeCryptAesKey fn_XeCryptAesKey = 0;
+static pfnXeCryptAesCbc fn_XeCryptAesCbc = 0;
+
+static inline uint32_t rd_be32_u(const volatile uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+NTSTATUS Fh1ImageDataHook(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3)
+{
+    typedef NTSTATUS (*fn_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+    NTSTATUS st = ((fn_t)d_imgdata.trampoline)(arg0, arg1, arg2, arg3);
+    if (st < 0 && fn_XeCryptAesKey && fn_XeCryptAesCbc && arg0 != 0u) {
+        uint32_t va = (arg0 < 0x80000000u) ? (arg0 | 0x80000000u) : arg0;
+        volatile uint8_t *buf = (volatile uint8_t *)va;
+        if (rd_be32_u(buf) == 0x58455832u) { /* "XEX2" */
+            uint32_t pe_off   = rd_be32_u(buf + 0x08);
+            uint32_t cert_off = rd_be32_u(buf + 0x10);
+            uint32_t hdr_cnt  = rd_be32_u(buf + 0x14);
+            uint32_t ff_off   = 0;
+            for (uint32_t i = 0; i < hdr_cnt && i < 64u; i++) {
+                uint32_t hid = rd_be32_u(buf + 0x18 + i * 8u);
+                uint32_t val = rd_be32_u(buf + 0x1C + i * 8u);
+                if (hid == 0x000003FFu) { ff_off = val; break; }
+            }
+            if (ff_off != 0u && cert_off != 0u && pe_off > 0x40u && arg1 > pe_off) {
+                uint16_t enc_type = ((uint16_t)buf[ff_off + 4] << 8) | (uint16_t)buf[ff_off + 5];
+                if (enc_type == 1u) {
+                    static const uint8_t retail_key[16] = {
+                        0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,
+                        0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91
+                    };
+                    uint8_t aes_state[384];
+                    uint8_t iv[16] = {0};
+                    uint8_t enc_tkey[16], tkey[16];
+                    for (uint32_t b = 0; b < 16u; b++) enc_tkey[b] = buf[cert_off + 0x150u + b];
+                    fn_XeCryptAesKey(aes_state, retail_key);
+                    fn_XeCryptAesCbc(aes_state, enc_tkey, 16u, tkey, iv, 0u);
+                    for (uint32_t b = 0; b < 16u; b++) iv[b] = 0u;
+                    uint32_t enc_len = (arg1 - pe_off) & ~15u;
+                    fn_XeCryptAesKey(aes_state, tkey);
+                    fn_XeCryptAesCbc(aes_state, (const uint8_t *)(buf + pe_off), enc_len, (uint8_t *)(buf + pe_off), iv, 0u);
+                    /* Mark encryption = 0 (unencrypted) so kernel decompresses plaintext natively */
+                    buf[ff_off + 4] = 0;
+                    buf[ff_off + 5] = 0;
+                    for (uint32_t off = 0; off < arg1; off += 32u) {
+                        __asm__ volatile ("dcbst 0, %0" : : "r"(buf + off) : "memory");
+                    }
+                    __asm__ volatile ("sync\n\tisync" ::: "memory");
+                    fh1_record_call(0x41455344u, pe_off, enc_len, rd_be32_u(buf + pe_off), 0u, 0u); /* AESD */
+                }
+            }
+            return 0;
+        }
+        return 0;
+    }
+    return st;
+}
+
+NTSTATUS Fh1ImagePageTableHook(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3)
+{
+    typedef NTSTATUS (*fn_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+    NTSTATUS st = ((fn_t)d_imgptbl.trampoline)(arg0, arg1, arg2, arg3);
+    if (st < 0) return 0;
+    return st;
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -843,6 +913,15 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
+            void *p_aesk = 0, *p_aesc = 0;
+            XexGetProcedureAddress(krnl, 356 /* XeCryptAesKey */, &p_aesk);
+            XexGetProcedureAddress(krnl, 357 /* XeCryptAesCbc */, &p_aesc);
+            fn_XeCryptAesKey = (pfnXeCryptAesKey)p_aesk;
+            fn_XeCryptAesCbc = (pfnXeCryptAesCbc)p_aesc;
+            if (fn_XeCryptAesKey && fn_XeCryptAesCbc) {
+                detour_install(&d_imgdata, "HvxImageData",      (void *)0x80076258u, (const void *)Fh1ImageDataHook);
+                detour_install(&d_imgptbl, "HvxImagePageTable", (void *)0x80076268u, (const void *)Fh1ImagePageTableHook);
+            }
         }
     }
 
