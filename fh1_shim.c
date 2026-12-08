@@ -189,15 +189,9 @@ uint32_t Fh1HvResolveHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     }
     fh1_record_call(0x48563137 /* HV17 */, r3, r4, r5, r6, 0);
 
-    if (r4 == 799 || r4 == 788 || r4 == 784) {
-        return call_hv_resolve_17(r3, 399, r5, r6);
-    }
-    if (r4 == 803 || r4 == 789 || r4 == 785) {
-        return call_hv_resolve_17(r3, 400, r5, r6);
-    }
-    if (r4 == 804 || r4 == 792 || r4 == 786) {
-        return call_hv_resolve_17(r3, 401, r5, r6);
-    }
+    if (r4 == 799) return g_krnl_stub_table[798]; /* KeTlsAlloc */
+    if (r4 == 803) return g_krnl_stub_table[802]; /* KeTlsSetValue */
+    if (r4 == 804) return g_krnl_stub_table[803]; /* KeTlsGetValue */
     if (r4 == 2181) {
         return g_xam_stub_table[2180];
     }
@@ -219,15 +213,9 @@ NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) 
     uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
     fh1_record_call(0x58455850 /* XEXP */, mbase, ordinal, (uint32_t)st, 0, 0);
 
-    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
-        return orig(399, module, out_addr);
-    }
-    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
-        return orig(400, module, out_addr);
-    }
-    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
-        return orig(401, module, out_addr);
-    }
+    if (ordinal == 799) { *out_addr = (void *)g_krnl_stub_table[798]; return 0; }
+    if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
+    if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_stub_table[2180];
         return 0;
@@ -251,15 +239,9 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
     fh1_record_call(mbase, ordinal, (uint32_t)st, 0, 0, 0);
 
-    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
-        return orig(module, 399, out_addr);
-    }
-    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
-        return orig(module, 400, out_addr);
-    }
-    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
-        return orig(module, 401, out_addr);
-    }
+    if (ordinal == 799) { *out_addr = (void *)g_krnl_stub_table[798]; return 0; }
+    if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
+    if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_stub_table[2180];
         return 0;
