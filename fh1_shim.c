@@ -636,8 +636,8 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t pool_base = 0;
                     uint32_t va_alloc = 0;
                     if (p_exalloc) {
-                        typedef uint32_t (*fn_mm3_t)(uint32_t, uint32_t, uint32_t);
-                        va_alloc = ((fn_mm3_t)p_exalloc)(0, 0x1000u, 0x40u);
+                        typedef uint32_t (*fn_mm2_t)(uint32_t, uint32_t);
+                        va_alloc = ((fn_mm2_t)p_exalloc)(0x1000u, 0x40u);
                     }
                     if (va_alloc < 0x80000000u) {
                         void *p_mmex = 0;
