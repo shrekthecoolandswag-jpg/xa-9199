@@ -571,9 +571,10 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
         if (hid == 0x000003FFu) { ff_off = val; break; }
     }
     uint32_t enc_dbg = ff_off ? rd_be32_u(hdr + ff_off + 4u) : 0u;
-    uint32_t cert_phys = (fn_MmGetPhysicalAddress && cert_off < 0x100000u) ? fn_MmGetPhysicalAddress((void *)(hdr_va + cert_off + 0x150u)) : 0u;
-    fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_off, ff_off, enc_dbg, cert_phys); /* AES2 */
-    if (!ff_off || cert_off < 0x40u || cert_off > 0x100000u || cert_phys == 0u) return;
+    uint32_t cert_va = (cert_off >= 0x30000000u) ? cert_off : (hdr_va + cert_off);
+    uint32_t cert_phys = (fn_MmGetPhysicalAddress && cert_off != 0u) ? fn_MmGetPhysicalAddress((void *)(cert_va + 0x150u)) : 0u;
+    fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_va, ff_off, enc_dbg, cert_phys); /* AES2 */
+    if (!ff_off || cert_off == 0u || cert_phys == 0u) return;
 
     uint32_t ff_sz    = rd_be32_u(hdr + ff_off);
     uint16_t enc_type = ((uint16_t)hdr[ff_off + 4u] << 8) | (uint16_t)hdr[ff_off + 5u];
