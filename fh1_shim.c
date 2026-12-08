@@ -634,86 +634,32 @@ void Fh1NotifyThreadC(void *param) {
                     if (((volatile uint32_t *)hv18_va)[0] == 0x38000018u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *p = (volatile uint32_t *)stub18_va;
-                        /* Check r3, r4, or r5 for XEX2 magic (0x58455832), read header_size at +0x10, and rewrite 0x203CD600 -> 0x2023EF00! */
-                        /* 23 words (0x80076D78..0x80076DD0 <= 0x80076DD4): */
+                        /* Self-contained 22-word HV18 stub strictly inside 0x80076D78..0x80076DD0 (never touches 0x80077D34 XexpParseHeader!) */
                         p[0]  = 0x3D605845u; /* 0: lis r11, 0x5845 */
                         p[1]  = 0x616B5832u; /* 1: ori r11, r11, 0x5832 ("XEX2") */
-                        p[2]  = 0x7C6A1B78u; /* 2: mr r10, r3 */
-                        p[3]  = 0x5549003Cu; /* 3: rlwinm r9, r10, 0, 0, 1 (top 2 bits == 0x80000000?) */
-                        p[4]  = 0x2F098000u; /* 4: cmpwi cr6, r9, -0x8000 (0x80000000) */
-                        p[5]  = 0x409A0010u; /* 5: bne cr6 -> 9 (check r4) */
-                        p[6]  = 0x818A0000u; /* 6: lwz r12, 0(r10) */
-                        p[7]  = 0x7C0C5800u; /* 7: cmpw cr0, r12, r11 */
-                        p[8]  = 0x4182002Cu; /* 8: beq cr0 -> 19 (found in r10!) */
-                        /* 9: check r4 */
-                        p[9]  = 0x7C8A2378u; /* 9: mr r10, r4 */
-                        p[10] = 0x5549003Cu; /* 10: rlwinm r9, r10, 0, 0, 1 */
-                        p[11] = 0x2F098000u; /* 11: cmpwi cr6, r9, -0x8000 */
-                        p[12] = 0x409A0010u; /* 12: bne cr6 -> 16 (check r5) */
-                        p[13] = 0x818A0000u; /* 13: lwz r12, 0(r10) */
-                        p[14] = 0x7C0C5800u; /* 14: cmpw cr0, r12, r11 */
-                        p[15] = 0x41820010u; /* 15: beq cr0 -> 19 (found in r10!) */
-                        /* 16: check r5 -> jump straight to tail if not XEX2 */
-                        p[16] = 0x7CAA2B78u; /* 16: mr r10, r5 */
-                        p[17] = 0x5549003Cu; /* 17: rlwinm r9, r10, 0, 0, 1 */
-                        p[18] = 0x2F098000u; /* 18: cmpwi cr6, r9, -0x8000 */
-                        /* Wait: put scan loop in 0x800763EC..0x80076418? NO, keep 0x800763EC untouched! Put scan loop at 0x80077D34..0x80077D5C (dead fuse check)! */
-                        uint32_t scan_va = 0x80077D34u;
-                        volatile uint32_t *sp = (volatile uint32_t *)scan_va;
-                        /* sp[0..10] = 11 words (0x80077D34..0x80077D5C, strictly inside dead fuse check!) */
-                        sp[0]  = 0x39200400u; /* 0: li r9, 0x400 (scan first 0x1000 bytes of XEX2 header) */
-                        sp[1]  = 0x7D2903A6u; /* 1: mtctr r9 */
-                        sp[2]  = 0x3D60203Cu; /* 2: lis r11, 0x203C */
-                        sp[3]  = 0x616BD600u; /* 3: ori r11, r11, 0xD600 (0x203CD600 = 15574) */
-                        sp[4]  = 0x818A0000u; /* 4: loop: lwz r12, 0(r10) */
-                        sp[5]  = 0x7C0C5800u; /* 5: cmpw cr0, r12, r11 */
-                        sp[6]  = 0x40820014u; /* 6: bne cr0 -> 11 (next) */
-                        sp[7]  = 0x3D802023u; /* 7: lis r12, 0x2023 */
-                        sp[8]  = 0x618CEF00u; /* 8: ori r12, r12, 0xEF00 (0x2023EF00 = 9199) */
-                        sp[9]  = 0x918A0000u; /* 9: stw r12, 0(r10) */
-                        sp[10] = 0x7C0050ACu; /* 10: dcbst 0, r10 */
-                        /* Wait: need 3 more words for addi/bdnz/sync/b hv18_va -> put tail right back at p[20..22] via bl scan_va! */
-                        sp[6]  = 0x40820010u; /* 6: bne cr0 -> 10 (next) */
-                        sp[9]  = 0x918A0000u; /* 9: stw r12, 0(r10) */
-                        sp[10] = 0x394A0004u; /* 10: addi r10, r10, 4 */
-                        /* Put bdnz + sync + b hv18_va at p[19..21] by jumping from sp[10] to p[19]! */
-                        /* Even cleaner: sp[0..10] is 11 words; put bdnz at p[19] -> no, keep loop contiguous in p[0..22] by checking r3 & r4 only (15 words + 8 words = 23 words!): */
-                        p[0]  = 0x3D605845u; /* 0: lis r11, 0x5845 */
-                        p[1]  = 0x616B5832u; /* 1: ori r11, r11, 0x5832 ("XEX2") */
-                        p[2]  = 0x7C6A1B78u; /* 2: mr r10, r3 */
+                        p[2]  = 0x7C8A2378u; /* 2: mr r10, r4 */
                         p[3]  = 0x5549003Cu; /* 3: rlwinm r9, r10, 0, 0, 1 */
                         p[4]  = 0x2F098000u; /* 4: cmpwi cr6, r9, -0x8000 */
-                        p[5]  = 0x409A0010u; /* 5: bne cr6 -> 9 (check r4) */
+                        p[5]  = 0x409A0000u | ((21u - 5u) * 4u); /* 5: bne -> 21 (tail) */
                         p[6]  = 0x818A0000u; /* 6: lwz r12, 0(r10) */
                         p[7]  = 0x7C0C5800u; /* 7: cmpw cr0, r12, r11 */
-                        p[8]  = 0x41820020u; /* 8: beq cr0 -> 16 (scan!) */
-                        p[9]  = 0x7C8A2378u; /* 9: mr r10, r4 */
-                        p[10] = 0x5549003Cu; /* 10: rlwinm r9, r10, 0, 0, 1 */
-                        p[11] = 0x2F098000u; /* 11: cmpwi cr6, r9, -0x8000 */
-                        p[12] = 0x409A0028u; /* 12: bne cr6 -> 22 (tail!) */
-                        p[13] = 0x818A0000u; /* 13: lwz r12, 0(r10) */
+                        p[8]  = 0x40820000u | ((21u - 8u) * 4u); /* 8: bne -> 21 (tail) */
+                        p[9]  = 0x39200100u; /* 9: li r9, 0x100 (1KB) */
+                        p[10] = 0x7D2903A6u; /* 10: mtctr r9 */
+                        p[11] = 0x3D60203Cu; /* 11: lis r11, 0x203C */
+                        p[12] = 0x616BD600u; /* 12: ori r11, r11, 0xD600 (15574) */
+                        p[13] = 0x818A0000u; /* 13: loop: lwz r12, 0(r10) */
                         p[14] = 0x7C0C5800u; /* 14: cmpw cr0, r12, r11 */
-                        p[15] = 0x4082001Cu; /* 15: bne cr0 -> 22 (tail!) */
-                        /* 16..21: scan 0x800 words (0x2000 bytes) of XEX2 header at r10 for 0x203CD600 -> 0x2023EF00 */
-                        p[16] = 0x39200100u; /* 16: li r9, 0x800 */
-                        p[17] = 0x7D2903A6u; /* 17: mtctr r9 */
-                        p[18] = 0x3D60203Cu; /* 18: lis r11, 0x203C */
-                        p[19] = 0x616BD600u; /* 19: ori r11, r11, 0xD600 */
-                        /* Wait: put 5-insn loop in 0x80077D34..0x80077D48 (5 words) and jump back to p[20]! */
-                        sp[0] = 0x818A0000u; /* lwz r12, 0(r10) */
-                        sp[1] = 0x7C0C5800u; /* cmpw cr0, r12, r11 */
-                        sp[2] = 0x40820010u; /* bne -> sp[6] */
-                        sp[3] = 0x3D802023u; /* lis r12, 0x2023 */
-                        sp[4] = 0x618CEF00u; /* ori r12, r12, 0xEF00 */
-                        sp[5] = 0x918A0000u; /* stw r12, 0(r10) */
-                        sp[6] = 0x394A0004u; /* addi r10, r10, 4 */
-                        int32_t bdnz_off = (int32_t)(scan_va - (scan_va + 7u * 4u));
-                        sp[7] = 0x42000000u | ((uint32_t)bdnz_off & 0xFFFFu); /* bdnz sp[0] */
-                        int32_t ret_off = (int32_t)((stub18_va + 21u * 4u) - (scan_va + 8u * 4u));
-                        sp[8] = 0x48000000u | ((uint32_t)ret_off & 0x03FFFFFCu); /* b p[21] */
-                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(sp) : "memory");
-                        int32_t go_scan = (int32_t)(scan_va - (stub18_va + 20u * 4u));
-                        p[20] = 0x48000000u | ((uint32_t)go_scan & 0x03FFFFFCu); /* 20: b scan_va */
+                        p[15] = 0x40820000u | ((18u - 15u) * 4u); /* 15: bne -> 18 */
+                        p[16] = 0x3D802023u; /* 16: lis r12, 0x2023 */
+                        p[17] = 0x618CEF00u; /* 17: ori r12, r12, 0xEF00 (9199) */
+                        /* shift next/bdnz/sync/tail to 19..22 (23 words <= 24 words!) */
+                        p[5]  = 0x409A0000u | ((22u - 5u) * 4u);
+                        p[8]  = 0x40820000u | ((22u - 8u) * 4u);
+                        p[15] = 0x40820000u | ((19u - 15u) * 4u);
+                        p[18] = 0x918A0000u; /* 18: stw r12, 0(r10) */
+                        p[19] = 0x394A0004u; /* 19: addi r10, r10, 4 */
+                        p[20] = 0x42000000u | (((uint32_t)(13 - 20) * 4u) & 0xFFFFu); /* 20: bdnz -> 13 */
                         p[21] = 0x7C0004ACu; /* 21: sync */
                         int32_t tail18 = (int32_t)(hv18_va - (stub18_va + 22u * 4u));
                         p[22] = 0x48000000u | ((uint32_t)tail18 & 0x03FFFFFCu); /* 22: b hv18_va */
@@ -723,67 +669,39 @@ void Fh1NotifyThreadC(void *param) {
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
 
-                    /* 2. HV17 stub in permanent xboxkrnl.exe .text (0x800763FC..0x80076480) with XMA 799/803/804 -> 399/400/401 + E_NUI_NOTCONNECTED! */
+                    /* 2. Compact 23-word HV17 stub strictly inside 0x800763FC..0x80076454 (never touches 0x80076460!) */
                     uint32_t stub17_va = 0x800763FCu;
                     {
                         volatile uint32_t *q = (volatile uint32_t *)stub17_va;
                         q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
                         q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
                         q[2]  = 0xFBE1FFF0u; /* 2: std r31, -0x10(r1) */
-                        q[3]  = 0xFBC1FFE8u; /* 3: std r30, -0x18(r1) */
-                        q[4]  = 0x9421FFD0u; /* 4: stwu r1, -0x30(r1) */
-                        q[5]  = 0x7C9F2378u; /* 5: mr r31, r4 (save ord) */
-                        q[6]  = 0x7C7E1B78u; /* 6: mr r30, r3 (save mod) */
-                        int32_t call17 = (int32_t)(va - (stub17_va + 7u * 4u));
-                        q[7]  = 0x48000001u | ((uint32_t)call17 & 0x03FFFFFCu); /* 7: bl va */
-                        q[8]  = 0x2B030000u; /* 8: cmplwi cr6, r3, 0 */
-                        q[9]  = 0x409A0000u | ((28u - 9u) * 4u); /* 9: bne cr6 -> 28 (epilogue) */
-                        /* 10..21: map XMA 799->399, 803->400, 804->401 via va */
-                        q[10] = 0x2B1F031Fu; /* 10: cmplwi cr6, r31, 799 */
-                        q[11] = 0x409A0000u | ((14u - 11u) * 4u); /* 11: bne -> 14 */
-                        q[12] = 0x3880018Fu; /* 12: li r4, 399 */
-                        q[13] = 0x48000000u | ((21u - 13u) * 4u); /* 13: b -> 21 (re-call va) */
-                        q[14] = 0x2B1F0323u; /* 14: cmplwi cr6, r31, 803 */
-                        q[15] = 0x409A0000u | ((18u - 15u) * 4u); /* 15: bne -> 18 */
-                        q[16] = 0x38800190u; /* 16: li r4, 400 */
-                        q[17] = 0x48000000u | ((21u - 17u) * 4u); /* 17: b -> 21 */
-                        q[18] = 0x2B1F0324u; /* 18: cmplwi cr6, r31, 804 */
-                        q[19] = 0x409A0000u | ((24u - 19u) * 4u); /* 19: bne -> 24 (non-XMA) */
-                        q[20] = 0x38800191u; /* 20: li r4, 401 */
-                        q[21] = 0x7FC3F378u; /* 21: mr r3, r30 (restore mod) */
-                        int32_t recall17 = (int32_t)(va - (stub17_va + 22u * 4u));
-                        q[22] = 0x48000001u | ((uint32_t)recall17 & 0x03FFFFFCu); /* 22: bl va */
-                        q[23] = 0x48000000u | ((28u - 23u) * 4u); /* 23: b -> 28 (epilogue) */
-                        /* 24..27: non-XMA -> s_miss (34) if < 2100 else s_nui (36) */
-                        q[24] = 0x2B1F0834u; /* 24: cmplwi cr6, r31, 2100 */
-                        q[25] = 0x3C600000u | (((stub17_va + 34u * 4u) >> 16) & 0xFFFFu);
-                        q[26] = 0x60630000u | ((stub17_va + 34u * 4u) & 0xFFFFu);
-                        q[27] = 0x41980008u; /* 27: blt -> 29 (epilogue, keep s_miss) */
-                        /* shift epilogue to 29..33, s_miss at 34..35, s_nui at 36..38! */
-                        q[9]  = 0x409A0000u | ((29u - 9u) * 4u);
-                        q[23] = 0x48000000u | ((29u - 23u) * 4u);
-                        q[28] = 0x60630000u | ((stub17_va + 36u * 4u) & 0xFFFFu); /* 28: ori r3, r3, lo(s_nui) */
-                        q[29] = 0x38210030u; /* 29: addi r1, r1, 0x30 */
-                        q[30] = 0x8181FFF8u; /* 30: lwz r12, -8(r1) */
-                        q[31] = 0x7D8803A6u; /* 31: mtlr r12 */
-                        q[32] = 0xEBC1FFE8u; /* 32: ld r30, -0x18(r1) */
-                        q[33] = 0xEBE1FFF0u; /* 33: ld r31, -0x10(r1) */
-                        q[34] = 0x4E800020u; /* 34: blr */
-                        /* Fix s_miss -> 35..36, s_nui -> 37..39: */
-                        q[25] = 0x3C600000u | (((stub17_va + 35u * 4u) >> 16) & 0xFFFFu);
-                        q[26] = 0x60630000u | ((stub17_va + 35u * 4u) & 0xFFFFu);
-                        q[28] = 0x60630000u | ((stub17_va + 37u * 4u) & 0xFFFFu);
-                        q[35] = 0x38600000u; /* 35: s_miss: li r3, 0 */
-                        q[36] = 0x4E800020u; /* 36: blr */
-                        q[37] = 0x3C608007u; /* 37: s_nui: lis r3, 0x8007 */
-                        q[38] = 0x6063048Fu; /* 38: ori r3, r3, 0x048F */
-                        q[39] = 0x4E800020u; /* 39: blr */
-                        for (uint32_t off = 0; off < 40u * 4u; off += 32u) {
+                        q[3]  = 0x9421FFE0u; /* 3: stwu r1, -0x20(r1) */
+                        q[4]  = 0x7C9F2378u; /* 4: mr r31, r4 */
+                        int32_t call17 = (int32_t)(va - (stub17_va + 5u * 4u));
+                        q[5]  = 0x48000001u | ((uint32_t)call17 & 0x03FFFFFCu); /* 5: bl va */
+                        q[6]  = 0x2B030000u; /* 6: cmplwi cr6, r3, 0 */
+                        q[7]  = 0x409A0000u | ((13u - 7u) * 4u); /* 7: bne -> 13 (epilogue) */
+                        q[8]  = 0x2B1F0834u; /* 8: cmplwi cr6, r31, 2100 */
+                        q[9]  = 0x3C600000u | (((stub17_va + 18u * 4u) >> 16) & 0xFFFFu);
+                        q[10] = 0x60630000u | ((stub17_va + 18u * 4u) & 0xFFFFu);
+                        q[11] = 0x41980008u; /* 11: blt -> 13 */
+                        q[12] = 0x60630000u | ((stub17_va + 20u * 4u) & 0xFFFFu);
+                        q[13] = 0x38210020u; /* 13: addi r1, r1, 0x20 */
+                        q[14] = 0x8181FFF8u; /* 14: lwz r12, -8(r1) */
+                        q[15] = 0x7D8803A6u; /* 15: mtlr r12 */
+                        q[16] = 0xEBE1FFF0u; /* 16: ld r31, -0x10(r1) */
+                        q[17] = 0x4E800020u; /* 17: blr */
+                        q[18] = 0x38600000u; /* 18: s_miss: li r3, 0 */
+                        q[19] = 0x4E800020u; /* 19: blr */
+                        q[20] = 0x3C608007u; /* 20: s_nui: lis r3, 0x8007 */
+                        q[21] = 0x6063048Fu; /* 21: ori r3, r3, 0x048F */
+                        q[22] = 0x4E800020u; /* 22: blr */
+                        for (uint32_t off = 0; off < 24u * 4u; off += 32u) {
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)q + off) : "memory");
                         }
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
-                    }
-                    for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
+                    }                    for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
                         if ((w >> 26) == 18 && (w & 1)) {
