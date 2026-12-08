@@ -709,11 +709,19 @@ void Fh1NotifyThreadC(void *param) {
                     XexGetProcedureAddress(krnl, 186u, &p_mmalloc);
                     uint32_t phys = 0, pool_base = 0;
                     if (p_mmalloc) {
-                        typedef uint32_t (*fn_mm_t)(uint32_t, uint32_t);
-                        phys = ((fn_mm_t)p_mmalloc)(0x1000u, 0x40u);
-                        if (phys != 0u && phys < 0x20000000u) pool_base = 0xA0000000u | phys;
-                        else if (phys >= 0xA0000000u) pool_base = phys;
+                        typedef uint32_t (*fn_mm3_t)(uint32_t, uint32_t, uint32_t);
+                        phys = ((fn_mm3_t)p_mmalloc)(0u, 0x1000u, 0x40u);
                     }
+                    if (phys == 0u) {
+                        void *p_mmex = 0;
+                        XexGetProcedureAddress(krnl, 187u, &p_mmex);
+                        if (p_mmex) {
+                            typedef uint32_t (*fn_mm6_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+                            phys = ((fn_mm6_t)p_mmex)(0u, 0x1000u, 0x40u, 0u, 0xFFFFFFFFu, 0x1000u);
+                        }
+                    }
+                    if (phys != 0u && phys < 0x20000000u) pool_base = 0xA0000000u | phys;
+                    else if (phys >= 0xA0000000u) pool_base = phys;
                     int pic_ok = 0;
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
