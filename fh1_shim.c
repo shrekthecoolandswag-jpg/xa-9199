@@ -553,6 +553,13 @@ void Fh1EntryProbeC(void) {
     ((void (*)(void))d_ep.trampoline)();
 }
 
+typedef uint32_t (*pfnMmPhys)(void *);
+static pfnMmPhys g_pfn_mmp = 0;
+extern void Fh1CrashFlush(void);
+void Fh1CrashFlushC(void) {
+    flush_log_to_hdd();
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -561,19 +568,15 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
         uint32_t ep_va = 0u, ep_op = 0u;
-        typedef uint32_t (*pfnMmPhys)(void *);
-        HMODULE krnl = 0; void *p_mmp = 0;
-        XexGetModuleHandle("xboxkrnl.exe", &krnl);
-        if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
-        if (p_mmp) {
-            uint32_t pe_ph = ((pfnMmPhys)p_mmp)((void *)0x82000000u);
+        if (g_pfn_mmp) {
+            uint32_t pe_ph = g_pfn_mmp((void *)0x82000000u);
             if (pe_ph && pe_ph < 0x20000000u) {
                 uint8_t *pe = (uint8_t *)(0x80000000u | pe_ph);
                 uint32_t lfa = (uint32_t)pe[0x3C] | ((uint32_t)pe[0x3D]<<8) | ((uint32_t)pe[0x3E]<<16) | ((uint32_t)pe[0x3F]<<24);
                 if (lfa < 0x800u && pe[lfa] == 'P' && pe[lfa+1] == 'E') {
                     uint32_t rva = (uint32_t)pe[lfa+0x28] | ((uint32_t)pe[lfa+0x29]<<8) | ((uint32_t)pe[lfa+0x2A]<<16) | ((uint32_t)pe[lfa+0x2B]<<24);
                     ep_va = 0x82000000u + rva;
-                    uint32_t eph = ((pfnMmPhys)p_mmp)((void *)ep_va);
+                    uint32_t eph = g_pfn_mmp((void *)ep_va);
                     if (eph && eph < 0x20000000u) ep_op = *(volatile uint32_t *)(0x80000000u | eph);
                 }
             }
@@ -829,9 +832,11 @@ void Fh1NotifyThreadC(void *param) {
             bb[4] = 0x90CC01A4u; /* stw r6, 0x01A4(r12) (Param3) */
             bb[5] = 0x7D6802A6u; /* mflr r11 */
             bb[6] = 0x916C01A8u; /* stw r11, 0x01A8(r12) (LR) */
-            bb[7] = 0x38600003u; /* li r3, 1 (HalRebootRoutine) */
-            int32_t rel = (int32_t)((uint32_t)(uintptr_t)p_rtf - 0x80070198u + 4u);
-            bb[8] = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu); /* b HalReturnToFirmware */
+            int32_t rel_fl = (int32_t)((uint32_t)(uintptr_t)Fh1CrashFlush - 0x80070194u);
+            bb[7] = 0x48000001u | ((uint32_t)rel_fl & 0x03FFFFFCu); /* bl Fh1CrashFlush */
+            bb[8] = 0x38600003u; /* li r3, 3 (HalRebootRoutine) */
+            int32_t rel = (int32_t)((uint32_t)(uintptr_t)p_rtf - 0x8007019Cu + 4u);
+            bb[9] = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu); /* b HalReturnToFirmware */
             *(volatile uint32_t *)0x80070030u = 0x48000148u; /* b 0x80070178 */
             for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80070030u + off) : "memory");
             __asm__ volatile ("sync\n\tisync" ::: "memory");
@@ -995,6 +1000,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
+            void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp;
         }
     }
 
