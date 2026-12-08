@@ -709,8 +709,8 @@ void Fh1NotifyThreadC(void *param) {
                     XexGetProcedureAddress(krnl, 186u, &p_mmalloc);
                     uint32_t phys = 0, pool_base = 0;
                     if (p_mmalloc) {
-                        typedef uint32_t (*fn_mm3_t)(uint32_t, uint32_t, uint32_t);
-                        phys = ((fn_mm3_t)p_mmalloc)(2u, 0x1000u, 4u);
+                        typedef uint32_t (*fn_mm6_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+                        phys = ((fn_mm6_t)p_mmalloc)(2u, 0x1000u, 4u, 0u, 0xFFFFFFFFu, 0x1000u);
                     }
                     if (phys == 0u) {
                         void *p_mmex = 0;
