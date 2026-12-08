@@ -610,52 +610,67 @@ void Fh1NotifyThreadC(void *param) {
                 if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
                     g_hv17_addr = va;
                     g_fh1_log.xam_orig_max = va;
-                    /* Use 0x80076DB4..0x80076DC3 (dead error path inside XexpVerifyMinimumVersion) as executable .text stub for HV17 */
-                    uint32_t stub_va = 0x80076DB4u;
-                    int redirected = 0;
-                    uint32_t dst = (uint32_t)Fh1HvResolveHook;
-                    volatile uint32_t *stub = (volatile uint32_t *)stub_va;
-                    stub[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu);
-                    stub[1] = 0x618C0000u | (dst & 0xFFFFu);
-                    stub[2] = 0x7D8903A6u;
-                    stub[3] = 0x4E800420u;
-                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(stub) : "memory");
-
-                    /* Also place HV18 (syscall 0x18 at va + 0x10) jump stub at 0x80076DC4 (returning 0xC0000059 -> 0) */
+                    /* Pure zero-stack PPC leaf stub at 0x80076DB0..0x80076DF8 for HV18 (va + 0x10 = 0x80076248):
+                     * Scans buffer (r3, r4) for 0x203CD600 (15574) -> 0x2023EF00 (9199) and jumps straight to va + 0x10! */
                     uint32_t hv18_va = va + 0x10u;
-                    uint32_t stub18_va = 0x80076DC4u;
-                    int redir18 = 0;
+                    uint32_t stub18_va = 0x80076D88u; /* inside dead XexpVerifyMinimumVersion body (0x80076D88..0x80076DD0) */
+                    int redirected = 0, redir18 = 0;
                     if (((volatile uint32_t *)hv18_va)[0] == 0x38000018u) {
                         g_hv18_addr = hv18_va;
-                        uint32_t dst18 = (uint32_t)Fh1Hv18Hook;
-                        volatile uint32_t *s18 = (volatile uint32_t *)stub18_va;
-                        s18[0] = 0x3D800000u | ((dst18 >> 16) & 0xFFFFu);
-                        s18[1] = 0x618C0000u | (dst18 & 0xFFFFu);
-                        s18[2] = 0x7D8903A6u;
-                        s18[3] = 0x4E800420u;
-                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(s18) : "memory");
-                    }
+                        volatile uint32_t *p = (volatile uint32_t *)stub18_va;
+                        /* Leaf stub using only volatile r9, r10, r11, r12, cr0 (zero stack frame!) */
+                        p[0]  = 0x3D808000u;             /* lis r12, 0x8000 */
+                        p[1]  = 0x7C036040u;             /* cmplw cr0, r3, r12 */
+                        p[2]  = 0x41800038u;             /* blt cr0, +0x38 (skip to b hv18_va) */
+                        p[3]  = 0x3D80A000u;             /* lis r12, 0xA000 */
+                        p[4]  = 0x7C036040u;             /* cmplw cr0, r3, r12 */
+                        p[5]  = 0x4080002Cu;             /* bge cr0, +0x2C (skip) */
+                        p[6]  = 0x2B040100u;             /* cmplwi cr6, r4, 0x100 */
+                        p[7]  = 0x41980024u;             /* blt cr6, +0x24 (skip) */
+                        p[8]  = 0x3D800004u;             /* lis r12, 4 (0x40000) */
+                        p[9]  = 0x7C046040u;             /* cmplw cr0, r4, r12 */
+                        p[10] = 0x41810018u;             /* bgt cr0, +0x18 (skip) */
+                        p[11] = 0x5489F0BEu;             /* rlwinm r9, r4, 30, 2, 31 (words = r4 >> 2) */
+                        p[12] = 0x7D2903A6u;             /* mtctr r9 */
+                        p[13] = 0x7C6A1B78u;             /* mr r10, r3 */
+                        p[14] = 0x3D60203Cu;             /* lis r11, 0x203C */
+                        p[15] = 0x616BD600u;             /* ori r11, r11, 0xD600 (0x203CD600 = 15574) */
+                        /* loop (p[16]): */
+                        p[16] = 0x818A0000u;             /* lwz r12, 0(r10) */
+                        p[17] = 0x7C0C5800u;             /* cmpw cr0, r12, r11 */
+                        p[18] = 0x40820014u;             /* bne cr0, +0x14 (to p[23]) */
+                        p[19] = 0x3D802023u;             /* lis r12, 0x2023 */
+                        p[20] = 0x618CEF00u;             /* ori r12, r12, 0xEF00 (0x2023EF00 = 9199) */
+                        p[21] = 0x918A0000u;             /* stw r12, 0(r10) */
+                        p[22] = 0x7C0050ACu;             /* dcbst 0, r10 */
+                        /* next (p[23]): */
+                        p[23] = 0x394A0004u;             /* addi r10, r10, 4 */
+                        p[24] = 0x4200FFE0u;             /* bdnz -0x20 (to p[16]) */
+                        p[25] = 0x7C0004ACu;             /* sync */
+                        /* tail (p[26]): branch directly to hv18_va (0x80076248) */
+                        int32_t tail_li = (int32_t)(hv18_va - (stub18_va + 26u * 4u));
+                        p[26] = 0x48000000u | ((uint32_t)tail_li & 0x03FFFFFCu);
+                        for (uint32_t off = 0; off < 28u * 4u; off += 32u) {
+                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)p + off) : "memory");
+                        }
+                        __asm__ volatile ("sync\n\tisync" ::: "memory");
 
-                    for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
-                        volatile uint32_t *pc = (volatile uint32_t *)c;
-                        uint32_t w = *pc;
-                        if ((w >> 26) == 18 && (w & 1)) {
-                            int32_t li = (int32_t)(w & 0x03FFFFFCu);
-                            if (li & 0x02000000) li -= 0x04000000;
-                            uint32_t tgt = c + (uint32_t)li;
-                            if (tgt == va) {
-                                int32_t new_li = (int32_t)(stub_va - c);
-                                *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
-                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
-                                redirected++;
-                            } else if (g_hv18_addr && tgt == hv18_va) {
-                                int32_t new_li = (int32_t)(stub18_va - c);
-                                *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
-                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
-                                redir18++;
+                        for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
+                            volatile uint32_t *pc = (volatile uint32_t *)c;
+                            uint32_t w = *pc;
+                            if ((w >> 26) == 18 && (w & 1)) {
+                                int32_t li = (int32_t)(w & 0x03FFFFFCu);
+                                if (li & 0x02000000) li -= 0x04000000;
+                                if (c + (uint32_t)li == hv18_va) {
+                                    int32_t new_li = (int32_t)(stub18_va - c);
+                                    *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
+                                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
+                                    redir18++;
+                                }
                             }
                         }
                     }
+                    uint32_t stub_va = stub18_va;
                     fh1_record_call(0x48563146 /* HV1F */, va, redirected, redir18, stub_va, 0);
                     break;
                 }
