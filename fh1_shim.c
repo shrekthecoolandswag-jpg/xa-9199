@@ -900,7 +900,10 @@ static void flush_log_to_hdd(void)
     {
         volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
         if (mb[0] != 0u && mb[0] != 0x38200000u) {
-            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], mb[4], mb[5]);
+            uint32_t bug_lr = (uint32_t)(uintptr_t)__builtin_return_address(0);
+    uint32_t bug_srr0 = 0;
+    __asm__ volatile ("mfsrr0 %0" : "=r"(bug_srr0));
+    fh1_record_call(0x42554743u, r3, bug_lr, bug_srr0, *(volatile uint32_t *)0x80070178u, 0u);
             mb[0] = 0u;
         }
     }
