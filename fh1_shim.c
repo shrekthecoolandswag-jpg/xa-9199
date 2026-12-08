@@ -525,14 +525,15 @@ void Fh1NotifyThreadC(void *param) {
 
     if (krnl) spoof_kernel_version(krnl);
 
-    /* Replace the ONLY STATUS_REVISION_MISMATCH (0xC0000059) return in xboxkrnl (0x800B6DBC..0x800B6DC0) with li r3, 0; nop */
-    {
-        volatile uint32_t *p_rev = (volatile uint32_t *)0x800B6DBC;
-        fh1_record_call(0x52455630 /* REV0 */, p_rev[-3], p_rev[0], p_rev[1], 0, 0);
-        if (p_rev[1] == 0x60630059u) {
+    /* Locate and patch the ONLY STATUS_REVISION_MISMATCH (0xC0000059) in xboxkrnl .text (0x800B0000..0x800C8000) */
+    for (uint32_t va = 0x800B0000u; va < 0x800C8000u; va += 4) {
+        volatile uint32_t *p_rev = (volatile uint32_t *)va;
+        if (p_rev[0] == 0x3C60C000u && p_rev[1] == 0x60630059u) {
             p_rev[0] = 0x38600000u; /* li r3, 0 */
             p_rev[1] = 0x60000000u; /* nop */
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_rev) : "memory");
+            fh1_record_call(0x52455646 /* REVF */, va, 0, 0, 0, 0);
+            break;
         }
     }
 
@@ -577,16 +578,20 @@ void Fh1NotifyThreadC(void *param) {
                 if (li & 0x02000000) li -= 0x04000000;
                 xexp_getproc = (void *)((uint32_t)&insns[14] + li);
             }
-            g_fh1_log.xam_orig_max = 0x800B6238u;
-            volatile uint32_t *p_hv17 = (volatile uint32_t *)0x800B6238;
-            if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
-                uint32_t dst = (uint32_t)Fh1HvResolveHook;
-                p_hv17[1] = 0x618C0000u | (dst & 0xFFFFu);         /* ori r12, r12, lo */
-                p_hv17[2] = 0x7D8903A6u;                           /* mtctr r12 */
-                p_hv17[3] = 0x4E800420u;                           /* bctr */
-                __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(p_hv17) : "memory");
-                p_hv17[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu); /* lis r12, hi */
-                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_hv17) : "memory");
+            for (uint32_t va = 0x800B0000u; va < 0x800C8000u; va += 4) {
+                volatile uint32_t *p_hv17 = (volatile uint32_t *)va;
+                if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
+                    uint32_t dst = (uint32_t)Fh1HvResolveHook;
+                    p_hv17[1] = 0x618C0000u | (dst & 0xFFFFu);         /* ori r12, r12, lo */
+                    p_hv17[2] = 0x7D8903A6u;                           /* mtctr r12 */
+                    p_hv17[3] = 0x4E800420u;                           /* bctr */
+                    __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(p_hv17) : "memory");
+                    p_hv17[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu); /* lis r12, hi */
+                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_hv17) : "memory");
+                    g_fh1_log.xam_orig_max = va;
+                    fh1_record_call(0x48563146 /* HV1F */, va, dst, 0, 0, 0);
+                    break;
+                }
             }
         }
     }
