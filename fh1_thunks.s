@@ -26,6 +26,7 @@
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
     NV64_THUNK Fh1XexpGetProcHook, Fh1XexpGetProcHookC
     NV64_THUNK Fh1HvResolveHook, Fh1HvResolveHookC
+    NV64_THUNK Fh1Hv18Hook, Fh1Hv18HookC
 
     .text
     .globl call_hv_resolve_17
