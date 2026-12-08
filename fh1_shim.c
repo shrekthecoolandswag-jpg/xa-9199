@@ -631,18 +631,18 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t hv18_va = va + 0x10u;
                     uint32_t stub18_va = 0, stub17_va = 0;
                     int redirected = 0, redir18 = 0;
-                    /* Verified 352-byte zero-filled RWX .xedata padding (0x80060CA0..0x80060E00), leaving 0x80076D78 XexpVerifyMinimumVersion & 0x8012BA70 DashLaunch 100% untouched! */
-                    uint32_t pool_base = 0x80060CB0u;
-                    fh1_record_call(0x504F4F4C, pool_base, 352u, va, hv18_va, pool_base);
+                    /* Verified 352-byte zero-filled RWX .xedata padding (0x80060CA0..0x80060DFC): we use 348 bytes (0x80060CA0..0x80060DF8), strictly before 0x80060E00! */
+                    uint32_t pool_base = 0x80060CA0u;
+                    fh1_record_call(0x504F4F4C, pool_base, 348u, va, hv18_va, 0x80060DF8u);
                     if (*(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *pool = (volatile uint32_t *)pool_base;
-                        uint32_t s_miss = pool_base + 0x00u;
-                        uint32_t s_nui  = pool_base + 0x08u;
-                        uint32_t s_one  = pool_base + 0x14u;
-                        uint32_t s_2181 = pool_base + 0x1Cu;
-                        stub18_va       = pool_base + 0x50u;
-                        stub17_va       = pool_base + 0xACu;
+                        uint32_t s_miss = pool_base + 0u * 4u;
+                        uint32_t s_nui  = pool_base + 2u * 4u;
+                        uint32_t s_one  = pool_base + 5u * 4u;
+                        uint32_t s_2181 = pool_base + 7u * 4u;
+                        stub18_va       = pool_base + 20u * 4u;
+                        stub17_va       = pool_base + 43u * 4u;
                         *(pool + 0) = 0x38600000u; *(pool + 1) = 0x4E800020u;
                         *(pool + 2) = 0x3C608007u; *(pool + 3) = 0x6063048Fu; *(pool + 4) = 0x4E800020u;
                         *(pool + 5) = 0x38600001u; *(pool + 6) = 0x4E800020u;
@@ -653,9 +653,9 @@ void Fh1NotifyThreadC(void *param) {
                         for (uint32_t i = 0; i < 23; i++) *(pool + 20 + i) = *(ch18 + i);
                         int32_t c17a = (int32_t)(va - (stub17_va + 7u * 4u));
                         int32_t c17b = (int32_t)(va - (stub17_va + 21u * 4u));
-                        const uint32_t ch17[] = {0x7D8802A6u,0x9181FFF8u,0xFBC1FFE8u,0xFBE1FFF0u,0x9421FFD0u,0x7C7F1B78u,0x7C9E2378u,0x48000001u|((uint32_t)c17a&0x03FFFFFCu),0x2B030000u,0x409A0088u,0x2B1E031Fu,0x409A000Cu,0x3880018Fu,0x48000020u,0x2B1E0323u,0x409A000Cu,0x38800190u,0x48000010u,0x2B1E0324u,0x409A0010u,0x38800191u,0x7FE3FB78u,0x48000001u|((uint32_t)c17b&0x03FFFFFCu),0x48000050u,0x2B1E034Du,0x409A0010u,0x3C600000u|((s_one>>16)&0xFFFFu),0x60630000u|(s_one&0xFFFFu),0x4800003Cu,0x2B1E0885u,0x409A0010u,0x3C600000u|((s_2181>>16)&0xFFFFu),0x60630000u|(s_2181&0xFFFFu),0x48000028u,0x2B1E0834u,0x3C600000u|((s_miss>>16)&0xFFFFu),0x60630000u|(s_miss&0xFFFFu),0x41980010u,0x3C600000u|((s_nui>>16)&0xFFFFu),0x60630000u|(s_nui&0xFFFFu),0x60000000u,0x38210030u,0x8181FFF8u,0x7D8803A6u,0xEBC1FFE8u,0xEBE1FFF0u,0x4E800020u};
-                        for (uint32_t i = 0; i < 47; i++) *(pool + 43 + i) = *(ch17 + i);
-                        for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool + off) : "memory");
+                        const uint32_t ch17[] = {0x7D8802A6u,0x9181FFF8u,0xFBC1FFE8u,0xFBE1FFF0u,0x9421FFD0u,0x7C7F1B78u,0x7C9E2378u,0x48000001u|((uint32_t)c17a&0x03FFFFFCu),0x2B030000u,0x409A0080u,0x2B1E031Fu,0x409A000Cu,0x3880018Fu,0x48000020u,0x2B1E0323u,0x409A000Cu,0x38800190u,0x48000010u,0x2B1E0324u,0x409A0010u,0x38800191u,0x7FE3FB78u,0x48000001u|((uint32_t)c17b&0x03FFFFFCu),0x48000048u,0x2B1E034Du,0x409A0010u,0x3C600000u|((s_one>>16)&0xFFFFu),0x60630000u|(s_one&0xFFFFu),0x48000034u,0x2B1E0885u,0x409A0010u,0x3C600000u|((s_2181>>16)&0xFFFFu),0x60630000u|(s_2181&0xFFFFu),0x48000020u,0x2B1E0834u,0x3C600000u|((s_miss>>16)&0xFFFFu),0x60630000u|(s_miss&0xFFFFu),0x4198000Cu,0x3C600000u|((s_nui>>16)&0xFFFFu),0x60630000u|(s_nui&0xFFFFu),0x38210030u,0x8181FFF8u,0x7D8803A6u,0xEBC1FFE8u,0xEBE1FFF0u,0x4E800020u};
+                        for (uint32_t i = 0; i < 46; i++) *(pool + 43 + i) = *(ch17 + i);
+                        for (uint32_t off = 0; off < 0x160u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
