@@ -162,22 +162,18 @@ static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
 static uint32_t g_orig_aescbc = 0;
+static void *g_pfn_aeskey = 0;
 extern void Fh1BasicAesCbcHook(void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt);
 void Fh1BasicAesCbcHookC(void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt) {
     typedef void (*pfnAesKey)(void *, const uint8_t *);
     typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
     static uint32_t blk_idx = 0;
-    if (g_fh1_launched && encrypt == 0u && len >= 0x10u) {
-        HMODULE krnl = 0; void *p_akey = 0;
-        XexGetModuleHandle("xboxkrnl.exe", &krnl);
-        if (krnl) XexGetProcedureAddress(krnl, 354, &p_akey);
-        if (p_akey) {
-            static const uint8_t tkey[16] = {
-                0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
-                0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
-            };
-            ((pfnAesKey)p_akey)(state, tkey);
-        }
+    if (g_fh1_launched && encrypt == 0u && len >= 0x10u && g_pfn_aeskey) {
+        static const uint8_t tkey[16] = {
+            0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
+            0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+        };
+        ((pfnAesKey)g_pfn_aeskey)(state, tkey);
     }
     ((pfnAesCbc)g_orig_aescbc)(state, in, len, out, iv, encrypt);
     if (g_fh1_launched && encrypt == 0u && len >= 0x10u) {
@@ -1166,7 +1162,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
-            void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp;
+            void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp; XexGetProcedureAddress(krnl, 354, &g_pfn_aeskey);
             void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
         }
     }
