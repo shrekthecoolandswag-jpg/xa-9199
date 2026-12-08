@@ -161,54 +161,35 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
-static uint32_t g_hv15_addr = 0;
-extern uint32_t Fh1Hv15Hook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
-uint32_t Fh1Hv15HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
-    typedef uint32_t (*fn_hv_t)(uint32_t, uint32_t, uint32_t, uint32_t);
-    uint32_t res = ((fn_hv_t)g_hv15_addr)(r3, r4, r5, r6);
-    if (res != 0u && g_fh1_launched && r4 > 0u && r4 < 0x20000000u && r5 >= 0x10u && r5 <= 0x20000u) {
-        typedef void (*pfnAesKey)(void *, const uint8_t *);
-        typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
-        static void *p_akey = 0, *p_acbc = 0;
-        static uint8_t ksched[512] = {0};
-        static uint8_t iv[16] = {0};
-        static int key_ready = 0;
-        static uint32_t page_idx = 0;
-        if (!key_ready) {
-            HMODULE krnl = 0;
-            XexGetModuleHandle("xboxkrnl.exe", &krnl);
-            if (krnl) {
-                XexGetProcedureAddress(krnl, 354, &p_akey);
-                XexGetProcedureAddress(krnl, 356, &p_acbc);
-            }
-            if (p_akey && p_acbc) {
-                static const uint8_t tkey[16] = {
-                    0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
-                    0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
-                };
-                ((pfnAesKey)p_akey)(ksched, tkey);
-                key_ready = 1;
-            }
-        }
-        if (key_ready) {
-            uint8_t *p = (uint8_t *)(0x80000000u | r4);
-            uint32_t len = r5 & ~0xFu;
-            uint8_t next_iv[16];
-            for (int j = 0; j < 16; j++) next_iv[j] = p[len - 16u + (uint32_t)j];
-            ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
-            for (int j = 0; j < 16; j++) iv[j] = next_iv[j];
-            for (uint32_t off = 0; off < len; off += 128u) {
-                __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
-            }
-            __asm__ volatile ("sync\n\tisync" ::: "memory");
-            if (page_idx == 0u) {
-                fh1_record_call(0x44454352u, r4, len, *(volatile uint32_t *)p, res, 0u);
-            }
-            page_idx++;
-            return 1u;
+static uint32_t g_orig_aescbc = 0;
+extern void Fh1BasicAesCbcHook(void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt);
+void Fh1BasicAesCbcHookC(void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt) {
+    typedef void (*pfnAesKey)(void *, const uint8_t *);
+    typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
+    static uint32_t blk_idx = 0;
+    if (g_fh1_launched && encrypt == 0u && len >= 0x10u) {
+        HMODULE krnl = 0; void *p_akey = 0;
+        XexGetModuleHandle("xboxkrnl.exe", &krnl);
+        if (krnl) XexGetProcedureAddress(krnl, 354, &p_akey);
+        if (p_akey) {
+            static const uint8_t tkey[16] = {
+                0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
+                0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+            };
+            ((pfnAesKey)p_akey)(state, tkey);
         }
     }
-    return res;
+    ((pfnAesCbc)g_orig_aescbc)(state, in, len, out, iv, encrypt);
+    if (g_fh1_launched && encrypt == 0u && len >= 0x10u) {
+        for (uint32_t off = 0; off < len; off += 128u) {
+            __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(out + off) : "memory");
+        }
+        __asm__ volatile ("sync\n\tisync" ::: "memory");
+        if (blk_idx == 0u) {
+            fh1_record_call(0x44454352u, (uint32_t)(uintptr_t)out, len, *(volatile uint32_t *)out, 0u, 0u);
+        }
+        blk_idx++;
+    }
 }
 
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
@@ -720,30 +701,32 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
     int is_cd = (name && name[0] == '\\' && name[8] == 'C');
-    uint32_t saved_8d44 = 0u;
+    uint32_t saved_a3e8 = 0u;
     if (is_cd) {
         g_fh1_launched = 1;
-        g_hv15_addr = 0x80076138u;
-        uint32_t stub15_va = 0x800701A8u;
-        volatile uint32_t *st15 = (volatile uint32_t *)stub15_va;
-        volatile uint32_t *call_site = (volatile uint32_t *)0x80078D44u;
-        if (*call_site == 0x4BFFD3E5u) {
-            uint32_t dst = (uint32_t)(uintptr_t)Fh1Hv15Hook;
-            st15[0] = 0x3D600000u | ((dst >> 16) & 0xFFFFu);
-            st15[1] = 0x616B0000u | (dst & 0xFFFFu);
-            st15[2] = 0x7D6903A6u;
-            st15[3] = 0x4E800420u;
-            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub15_va) : "memory");
-            saved_8d44 = *call_site;
-            int32_t nrel = (int32_t)(stub15_va - 0x80078D44u);
+        volatile uint32_t *call_site = (volatile uint32_t *)0x8007A3E8u;
+        uint32_t stub_va = 0x800701A8u;
+        volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
+        if ((*call_site & 0xFC000003u) == 0x48000001u) {
+            int32_t orig_off = (int32_t)(*call_site & 0x03FFFFFCu);
+            if (orig_off & 0x02000000) orig_off |= (int32_t)0xFC000000u;
+            g_orig_aescbc = 0x8007A3E8u + (uint32_t)orig_off;
+            uint32_t dst = (uint32_t)(uintptr_t)Fh1BasicAesCbcHook;
+            st_ptr[0] = 0x3D600000u | ((dst >> 16) & 0xFFFFu);
+            st_ptr[1] = 0x616B0000u | (dst & 0xFFFFu);
+            st_ptr[2] = 0x7D6903A6u;
+            st_ptr[3] = 0x4E800420u;
+            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub_va) : "memory");
+            saved_a3e8 = *call_site;
+            int32_t nrel = (int32_t)(stub_va - 0x8007A3E8u);
             *call_site = 0x48000001u | ((uint32_t)nrel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
         }
     }
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
-    if (saved_8d44 != 0u) {
-        volatile uint32_t *call_site = (volatile uint32_t *)0x80078D44u;
-        *call_site = saved_8d44;
+    if (saved_a3e8 != 0u) {
+        volatile uint32_t *call_site = (volatile uint32_t *)0x8007A3E8u;
+        *call_site = saved_a3e8;
         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
     }
     uint32_t caller_lr = (uint32_t)(uintptr_t)__builtin_return_address(0);
