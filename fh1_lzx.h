@@ -73,7 +73,7 @@ static int rlens(fh1_fh1_lzx_t *st, bs_t *b, uint8_t *ls, uint32_t a, uint32_t z
 }
 
 static void fh1_fh1_lzx_init(fh1_fh1_lzx_t *st, uint8_t *w, uint32_t wsz) {
-    memset(st, 0, sizeof(*st)); st->win = w; st->wsz = wsz;
+    __builtin_memset(st, 0, sizeof(*st)); st->win = w; st->wsz = wsz;
     uint32_t ps = (wsz >= 0x200000u) ? 50 : (wsz >= 0x100000u) ? 42 : (wsz >= 0x80000u) ? 38 : (wsz >= 0x40000u) ? 36 : (wsz >= 0x20000u) ? 34 : 32;
     st->mel = 256 + (ps << 3); st->R0 = st->R1 = st->R2 = 1;
 }
@@ -103,7 +103,7 @@ static int fh1_fh1_lzx_dec(fh1_fh1_lzx_t *st, const uint8_t *in, uint32_t ilen, 
             } else return -5;
         }
         uint32_t run = st->brem > togo ? togo : st->brem; togo -= run; st->brem -= run;
-        if (st->btype == 3) { memcpy(&st->win[wp], b.p, run); b.p += run; wp += run; }
+        if (st->btype == 3) { __builtin_memcpy(&st->win[wp], b.p, run); b.p += run; wp += run; }
         else while (run > 0) {
             uint16_t me = rsym(&b, st->mt, st->ml, 12, 656);
             if (me < 256) { st->win[wp++] = (uint8_t)me; run--; }
@@ -127,12 +127,8 @@ static int fh1_fh1_lzx_dec(fh1_fh1_lzx_t *st, const uint8_t *in, uint32_t ilen, 
         }
     }
     uint32_t s = (wp == 0 ? st->wsz : wp) - olen;
-    memcpy(out, &st->win[s], olen);
+    __builtin_memcpy(out, &st->win[s], olen);
     if (wp == st->wsz) wp = 0;
     st->wpos = wp; return 0;
 }
 
-static uint32_t rd32(const uint8_t *p) { return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3]; }
-static uint16_t rd16(const uint8_t *p) { return ((uint16_t)p[0]<<8)|p[1]; }
-
-int main(void) {
