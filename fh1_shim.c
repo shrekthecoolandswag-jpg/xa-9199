@@ -636,8 +636,8 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t pool_base = 0;
                     if (p_exalloc) {
                         typedef uint32_t (*fn_mm_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-                        uint32_t phys = ((fn_mm_t)p_exalloc)(0, 0x1000u, 0x40u, 0, 0xFFFFFFFFu, 0x1000u);
-                        if (phys) pool_base = 0x80000000u | phys;
+                        uint32_t va_alloc = ((fn_mm_t)p_exalloc)(0, 0x1000u, 0x40u, 0, 0xFFFFFFFFu, 0x1000u);
+                        if (va_alloc >= 0xA0000000u) pool_base = va_alloc;
                     }
                     fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_exalloc, va, hv18_va, 0);
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
