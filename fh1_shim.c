@@ -555,30 +555,31 @@ static void fh1_decrypt_pal_image_in_ram(void) {
     XexGetProcedureAddress(krnl, 356, &p_acbc);
     if (!p_att || !p_det || !p_akey || !p_acbc) return;
 
-    uint32_t ldr_va = *(volatile uint32_t *)0x8014CF94u;
-    if (!ldr_va) return;
-    uint32_t lph = g_pfn_mmp((void *)ldr_va);
-    if (!lph || lph >= 0x20000000u) return;
-
-    uint32_t *ldr = (uint32_t *)(0x80000000u | lph);
+    typedef void *(*pfnCurProc)(void);
+    void *p_cur = 0;
+    XexGetProcedureAddress(krnl, 103, &p_cur);
+    uint8_t *cur = p_cur ? (uint8_t *)((pfnCurProc)p_cur)() : 0;
     void *target_proc = 0;
-    for (int k = 0; k < 64; k++) {
-        uint32_t cand = ldr[k];
-        if ((cand & 0xF0000000u) == 0x80000000u && (cand & 3u) == 0u) {
-            uint32_t cph = g_pfn_mmp((void *)cand);
-            if (cph && cph < 0x20000000u && *(volatile uint8_t *)(0x80000000u | cph) == 3u) {
-                target_proc = (void *)cand;
-                break;
+    uint8_t apc[64] = {0};
+    if (cur) {
+        for (int delta = -0x400; delta <= 0x400; delta += 0x10) {
+            uint8_t *cand = cur + delta;
+            uint32_t cph = g_pfn_mmp(cand);
+            if (cph && cph < 0x20000000u && cand[0] == 3u && cand[1] >= 0x20u && cand[1] <= 0x80u) {
+                ((pfnStackAttach)p_att)(cand, apc);
+                uint32_t test_ph = g_pfn_mmp((void *)0x82000000u);
+                if (test_ph && test_ph < 0x20000000u) {
+                    target_proc = cand;
+                    break;
+                }
+                ((pfnStackDetach)p_det)(apc);
             }
         }
     }
     if (!target_proc) {
-        fh1_record_call(0x44454352u, 1u, ldr_va, 0u, 0u, 0u);
+        fh1_record_call(0x44454352u, 2u, (uint32_t)(uintptr_t)cur, 0u, 0u, 0u);
         return;
     }
-
-    uint8_t apc[64] = {0};
-    ((pfnStackAttach)p_att)(target_proc, apc);
 
     uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
     uint32_t before_w = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)(0x80000000u | ph0) : 0u;
