@@ -52,13 +52,6 @@ static volatile uint32_t g_xam_base = 0;
 static uint32_t g_krnl_eat[1200] = {1};
 static uint32_t g_xam_eat[2500]  = {1};
 
-    {
-        volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
-        if (mb[0] != 0u) {
-            fh1_record_call(0x4D495353u, mb[0], mb[1], mb[2], mb[3], mb[4]);
-            mb[0] = 0u;
-        }
-    }
 /* Live trace ring buffer in RAM (magic "FH1L") + flushed periodically to Hdd:\fh1_log.txt */
 struct fh1_call_entry {
     uint32_t seq;
@@ -620,6 +613,13 @@ static void flush_log_to_hdd(void)
         HANDLE fh = NULL;
         int64_t offset = 0;
         const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, 5, 0x60 };
+    {
+        volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
+        if (mb[0] != 0u) {
+            fh1_record_call(0x4D495353u, mb[0], mb[1], mb[2], mb[3], mb[4]);
+            mb[0] = 0u;
+        }
+    }
         if ((int32_t)xa_kcall9(cargs, (void *)NtCreateFile) >= 0 && fh) {
             if ((int32_t)NtWriteFile(fh, 0, 0, 0, &iosb, (void *)out, total, &offset) >= 0) wrote_any = 1;
             NtClose(fh);
