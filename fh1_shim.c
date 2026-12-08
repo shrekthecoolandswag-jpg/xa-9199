@@ -495,7 +495,14 @@ void Fh1NotifyThreadC(void *param) {
 
     if (krnl) spoof_kernel_version(krnl);
 
-    /* keep xboxkrnl .text untouched so XeXMenu and XexLoadExecutable work normally */
+    /* NOP the single blt in XexpVerifyMinimumVersion (0x800B6DB0) so XEX_HEADER_EXECUTION_INFO (15574) returns 0 */
+    {
+        volatile uint32_t *p_ver_chk = (volatile uint32_t *)0x800B6DB0;
+        if (*p_ver_chk == 0x4198000Cu) {
+            *p_ver_chk = 0x60000000u; /* nop */
+            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_ver_chk) : "memory");
+        }
+    }
 
     if (krnl) {
         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000, g_krnl_stub_table);
