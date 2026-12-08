@@ -536,7 +536,7 @@ void Fh1NotifyThreadC(void *param) {
             p_rev[0] = 0x38600000u; /* li r3, 0 */
             p_rev[1] = 0x60000000u; /* nop */
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_rev) : "memory");
-            fh1_record_call(0x52455646 /* REVF */, va, 0, 0, 0, 0);
+            fh1_record_call(0x52455646 /* REVF */, va, p_rev[0], p_rev[1], 0, 0);
             break;
         }
     }
@@ -587,32 +587,41 @@ void Fh1NotifyThreadC(void *param) {
                 if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
                     g_hv17_addr = va;
                     g_fh1_log.xam_orig_max = va;
-                    /* Write far-jump stub at 0x800525A0 (unused .edata padding inside xboxkrnl.exe, reachable via bl from 0x800Bxxxx) */
-                    volatile uint32_t *stub = (volatile uint32_t *)0x800525A0u;
-                    uint32_t dst = (uint32_t)Fh1HvResolveHook;
-                    stub[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu); /* lis r12, hi */
-                    stub[1] = 0x618C0000u | (dst & 0xFFFFu);         /* ori r12, r12, lo */
-                    stub[2] = 0x7D8903A6u;                           /* mtctr r12 */
-                    stub[3] = 0x4E800420u;                           /* bctr */
-                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(stub) : "memory");
-
-                    /* Redirect bl instructions targeting va in 0x800B0000..0x800C8000 to 0x800525A0 */
+                    /* Find 16 bytes of executable .text alignment padding in 0x80075000..0x80079000 */
+                    uint32_t stub_va = 0;
+                    for (uint32_t z = 0x80075000u; z < 0x80079000u; z += 4) {
+                        volatile uint32_t *pz = (volatile uint32_t *)z;
+                        if (pz[0] == 0 && pz[1] == 0 && pz[2] == 0 && pz[3] == 0) {
+                            stub_va = z;
+                            break;
+                        }
+                    }
                     int redirected = 0;
-                    for (uint32_t c = 0x800B0000u; c < 0x800C8000u; c += 4) {
-                        volatile uint32_t *pc = (volatile uint32_t *)c;
-                        uint32_t w = *pc;
-                        if ((w >> 26) == 18 && (w & 1)) {
-                            int32_t li = (int32_t)(w & 0x03FFFFFCu);
-                            if (li & 0x02000000) li -= 0x04000000;
-                            if (c + (uint32_t)li == va) {
-                                int32_t new_li = (int32_t)(0x800525A0u - c);
-                                *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
-                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
-                                redirected++;
+                    uint32_t dst = (uint32_t)Fh1HvResolveHook;
+                    if (stub_va) {
+                        volatile uint32_t *stub = (volatile uint32_t *)stub_va;
+                        stub[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu);
+                        stub[1] = 0x618C0000u | (dst & 0xFFFFu);
+                        stub[2] = 0x7D8903A6u;
+                        stub[3] = 0x4E800420u;
+                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(stub) : "memory");
+
+                        for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
+                            volatile uint32_t *pc = (volatile uint32_t *)c;
+                            uint32_t w = *pc;
+                            if ((w >> 26) == 18 && (w & 1)) {
+                                int32_t li = (int32_t)(w & 0x03FFFFFCu);
+                                if (li & 0x02000000) li -= 0x04000000;
+                                if (c + (uint32_t)li == va) {
+                                    int32_t new_li = (int32_t)(stub_va - c);
+                                    *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
+                                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
+                                    redirected++;
+                                }
                             }
                         }
                     }
-                    fh1_record_call(0x48563146 /* HV1F */, va, redirected, dst, 0, 0);
+                    fh1_record_call(0x48563146 /* HV1F */, va, redirected, stub_va, dst, 0);
                     break;
                 }
             }
