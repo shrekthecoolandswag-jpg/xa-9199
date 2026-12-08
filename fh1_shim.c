@@ -499,17 +499,21 @@ __asm__(
 ".text\n"
 ".align 2\n"
 "fh1_asm_hv18_start:\n"
-"  lis 11, 0x5845\n"
-"  ori 11, 11, 0x5832\n"
 "  mr 10, 3\n"
+"  li 0, 0x18\n"
+"  sc\n"
+"  cmpwi 3, 0\n"
+"  bnelr\n"
 "  rlwinm 9, 10, 4, 28, 31\n"
 "  cmplwi 6, 9, 8\n"
 "  beq 6, 1f\n"
 "  cmplwi 6, 9, 10\n"
-"  bne 6, 3f\n"
-"1: lwz 12, 0(10)\n"
+"  bnelr 6\n"
+"1: lis 11, 0x5845\n"
+"  ori 11, 11, 0x5832\n"
+"  lwz 12, 0(10)\n"
 "  cmpw 12, 11\n"
-"  bne 3f\n"
+"  bnelr\n"
 "  li 9, 64\n"
 "  mtctr 9\n"
 "  lis 11, 0x203C\n"
@@ -523,7 +527,7 @@ __asm__(
 "4: addi 10, 10, 4\n"
 "  bdnz 2b\n"
 "  sync\n"
-"3: b .\n"
+"  blr\n"
 "fh1_asm_hv18_end:\n"
 
 "fh1_asm_hv17_start:\n"
@@ -798,13 +802,6 @@ void Fh1NotifyThreadC(void *param) {
                         }
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
-                    }
-                    uint32_t eb_sites[2] = { 0x800769DCu, 0x80078D74u };
-                    for (uint32_t k = 0; k < 2u; k++) {
-                        if (*(volatile uint32_t *)eb_sites[k] == 0x4082001Cu) {
-                            *(volatile uint32_t *)eb_sites[k] = 0x4800001Cu;
-                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(eb_sites[k]) : "memory");
-                        }
                     }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
