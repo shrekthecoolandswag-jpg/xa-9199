@@ -539,17 +539,18 @@ __asm__(
 "  bl .\n"
 "  b 9f\n"
 "5: cmplwi 11, 845\n"
-"  lis 12, 0x8007\n"
-"  ori 12, 12, 0x0048\n"
+"  li 12, 0x0048\n"
 "  beq 8f\n"
 "  cmplwi 11, 2181\n"
-"  ori 12, 12, 0x0050\n"
+"  li 12, 0x0050\n"
 "  beq 8f\n"
 "  cmplwi 11, 2100\n"
-"  ori 12, 12, 0x0034\n"
+"  li 12, 0x0034\n"
 "  blt 8f\n"
-"  ori 12, 12, 0x003C\n"
-"8: stw 12, 0(30)\n"
+"  li 12, 0x003C\n"
+"8: oris 12, 12, 0x8007\n"
+"  oris 30, 30, 0x8000\n"
+"  stw 12, 0(30)\n"
 "  li 3, 0\n"
 "9: addi 1, 1, 32\n"
 "  lwz 12, -4(1)\n"
@@ -751,7 +752,6 @@ void Fh1NotifyThreadC(void *param) {
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
-                    stub17_va = 0u;
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
