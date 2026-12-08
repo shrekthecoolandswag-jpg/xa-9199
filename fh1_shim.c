@@ -600,7 +600,7 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
                 uint32_t step = (dlen - done < page_rem) ? (dlen - done) : page_rem;
                 uint32_t phys = fn_MmGetPhysicalAddress((void *)cur_va);
                 if (phys != 0u) {
-                    uint8_t *kptr = (uint8_t *)(0x80000000u | phys);
+                    uint8_t *kptr = (uint8_t *)(0xA0000000u | phys);
                     fh1_aes128_cbc_dec_iv(rk, kptr, step, iv);
                     for (uint32_t c = 0u; c < step; c += 32u) {
                         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %1" : : "r"(kptr + c), "r"(cur_va + c) : "memory");
