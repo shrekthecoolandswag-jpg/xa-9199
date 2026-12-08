@@ -492,10 +492,8 @@ void Fh1NotifyThreadC(void *param) {
                 }
             }
             g_fh1_log.xam_orig_max = (uint32_t)inner_target;
-            fh1_record_call(0x47505243 /* GPRC */, (uint32_t)p_getproc, (uint32_t)inner_target, insns[0], insns[1], insns[2]);
-            if (inner_target) {
-                detour_install(&d_getproc, "XexpGetProcedureAddress", inner_target, Fh1GetProcHook);
-            }
+            fh1_record_call(0x47505230 /* GPR0 */, (uint32_t)p_getproc, insns[0], insns[1], insns[2], insns[3]);
+            fh1_record_call(0x47505231 /* GPR1 */, (uint32_t)inner_target, insns[4], insns[5], insns[6], insns[7]);
         }
     }
 
@@ -513,6 +511,7 @@ void Fh1NotifyThreadC(void *param) {
     /* no red ring lock */
 
     /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
+    flush_log_to_hdd();
     interval = -20000000LL;
     int flushed = 0;
     for (;;) {
