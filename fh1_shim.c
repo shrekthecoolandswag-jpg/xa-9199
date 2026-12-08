@@ -560,29 +560,33 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
-        uint32_t ldr_va = *(volatile uint32_t *)0x8014CF94u;
         uint32_t ep_va = 0u, ep_op = 0u;
+        uint8_t hbuf[512] = {0};
+        uint16_t plen = (uint16_t)__builtin_strlen(name);
+        ANSI_STRING as = { plen, (uint16_t)(plen + 1), (char *)name };
+        OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
+        IO_STATUS_BLOCK iosb = {0}; HANDLE fh = NULL; int64_t off = 0;
+        const uint32_t rargs[9] = { (uint32_t)&fh, 0x80100000u, (uint32_t)&oa, (uint32_t)&iosb, 0u, 0x80u, 1u, 1u, 0x60u };
+        if ((int32_t)xa_kcall9(rargs, (void *)NtCreateFile) >= 0 && fh) {
+            if ((int32_t)NtReadFile(fh, 0, 0, 0, &iosb, hbuf, 512u, &off) >= 0) {
+                uint32_t cnt = ((uint32_t)hbuf[20]<<24)|((uint32_t)hbuf[21]<<16)|((uint32_t)hbuf[22]<<8)|hbuf[23];
+                for (uint32_t i = 0; i < cnt && i < 60u; i++) {
+                    uint32_t hid = ((uint32_t)hbuf[24+i*8]<<24)|((uint32_t)hbuf[25+i*8]<<16)|((uint32_t)hbuf[26+i*8]<<8)|hbuf[27+i*8];
+                    uint32_t val = ((uint32_t)hbuf[28+i*8]<<24)|((uint32_t)hbuf[29+i*8]<<16)|((uint32_t)hbuf[30+i*8]<<8)|hbuf[31+i*8];
+                    if (hid == 0x00010100u) { ep_va = val; break; }
+                }
+            }
+            NtClose(fh);
+        }
         typedef uint32_t (*pfnMmPhys)(void *);
         HMODULE krnl = 0; void *p_mmp = 0;
         XexGetModuleHandle("xboxkrnl.exe", &krnl);
         if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
-        if (ldr_va && p_mmp) {
-            uint32_t lph = ((pfnMmPhys)p_mmp)((void *)ldr_va);
-            if (lph && lph < 0x20000000u) {
-                uint32_t *ldr = (uint32_t *)(0x80000000u | lph);
-                for (int k = 25; k < 64; k++) {
-                    if (ldr[k] > 0x82000000u && ldr[k] < 0x84000000u && (ldr[k] & 3u) == 0u) {
-                        uint32_t eph = ((pfnMmPhys)p_mmp)((void *)ldr[k]);
-                        if (eph && eph < 0x20000000u) {
-                            ep_va = ldr[k];
-                            ep_op = *(volatile uint32_t *)(0x80000000u | eph);
-                            break;
-                        }
-                    }
-                }
-            }
+        if (ep_va && p_mmp) {
+            uint32_t eph = ((pfnMmPhys)p_mmp)((void *)ep_va);
+            if (eph && eph < 0x20000000u) ep_op = *(volatile uint32_t *)(0x80000000u | eph);
         }
-        fh1_record_call(0x45505641u, (uint32_t)st, ldr_va, ep_va, ep_op, 0u);
+        fh1_record_call(0x45505641u, (uint32_t)st, 0u, ep_va, ep_op, 0u);
 
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
