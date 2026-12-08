@@ -476,6 +476,15 @@ static void hex8(char *dst, uint32_t v)
 }
 
 
+typedef struct {
+    uint32_t hv18_va;
+    uint32_t hv17_va;
+    uint32_t stub_one;
+    uint32_t stub_2181;
+    uint32_t stub_nui;
+    uint32_t stub_miss;
+} fh1_ctx_t;
+
 static uint32_t __attribute__((noinline)) fh1_c_stub_miss(void) { return 0u; }
 static uint32_t __attribute__((noinline)) fh1_c_stub_nui(void)  { return 0x8007048Fu; }
 static uint32_t __attribute__((noinline)) fh1_c_stub_one(void)  { return 1u; }
@@ -493,6 +502,7 @@ static uint32_t __attribute__((noinline)) fh1_c_stub_2181(uint32_t *out_info) {
 }
 
 static uint32_t __attribute__((noinline)) fh1_c_hv18_hook(uint32_t r3_hdr, uint32_t r4, uint32_t r5) {
+    volatile fh1_ctx_t *ctx = (volatile fh1_ctx_t *)0xA0000F00u;
     if (r3_hdr >= 0x80000000u && r3_hdr < 0xA0000000u && (r3_hdr & 3u) == 0u) {
         volatile uint32_t *hdr = (volatile uint32_t *)r3_hdr;
         if (hdr[0] == 0x58455832u) {
@@ -503,40 +513,37 @@ static uint32_t __attribute__((noinline)) fh1_c_hv18_hook(uint32_t r3_hdr, uint3
         }
     }
     typedef uint32_t (*hv18_fn_t)(uint32_t, uint32_t, uint32_t);
-    return ((hv18_fn_t)0x11118111u)(r3_hdr, r4, r5);
+    return ((hv18_fn_t)ctx->hv18_va)(r3_hdr, r4, r5);
 }
 
 static uint32_t __attribute__((noinline)) fh1_c_hv17_hook(uint32_t xex_hdr, uint32_t mod_handle, uint32_t imp_rec) {
+    volatile fh1_ctx_t *ctx = (volatile fh1_ctx_t *)0xA0000F00u;
     typedef uint32_t (*hv17_fn_t)(uint32_t, uint32_t, uint32_t);
-    uint32_t res = ((hv17_fn_t)0x22228222u)(xex_hdr, mod_handle, imp_rec);
+    uint32_t res = ((hv17_fn_t)ctx->hv17_va)(xex_hdr, mod_handle, imp_rec);
     if (res != 0u) return res;
     uint32_t ord = imp_rec & 0xFFFFu;
-    if (ord == 799u) return ((hv17_fn_t)0x22228222u)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 399u);
-    if (ord == 803u) return ((hv17_fn_t)0x22228222u)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 400u);
-    if (ord == 804u) return ((hv17_fn_t)0x22228222u)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 401u);
-    if (ord == 845u) return 0x33338333u;
-    if (ord == 2181u) return 0x44448444u;
-    if (ord >= 2100u) return 0x55558555u;
-    return 0x66668666u;
+    if (ord == 799u) return ((hv17_fn_t)ctx->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 399u);
+    if (ord == 803u) return ((hv17_fn_t)ctx->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 400u);
+    if (ord == 804u) return ((hv17_fn_t)ctx->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 401u);
+    if (ord == 845u) return ctx->stub_one;
+    if (ord == 2181u) return ctx->stub_2181;
+    if (ord >= 2100u) return ctx->stub_nui;
+    return ctx->stub_miss;
 }
 
-static int fh1_copy_code(uint32_t dst_va, const void *src_fn, const uint32_t *vals) {
+static int fh1_copy_code(uint32_t dst_va, const void *src_fn, uint32_t pool_hi, int expect_ctx) {
     const uint32_t *src = (const uint32_t *)src_fn;
     volatile uint32_t *dst = (volatile uint32_t *)dst_va;
-    const uint16_t hi_tags[6] = {0x1111u, 0x2222u, 0x3333u, 0x4444u, 0x5555u, 0x6666u};
-    const uint16_t lo_tags[6] = {0x8111u, 0x8222u, 0x8333u, 0x8444u, 0x8555u, 0x8666u};
+    int patched = 0;
     for (uint32_t i = 0; i < 128u; i++) {
         uint32_t w = src[i];
         if ((w >> 26) == 18u && (w & 1u)) return 0;
-        for (uint32_t k = 0; k < 6u; k++) {
-            if ((w & 0xFC00FFFFu) == (0x3C000000u | hi_tags[k])) {
-                w = (w & 0xFFFF0000u) | ((vals[k] >> 16) & 0xFFFFu);
-            } else if ((w & 0xFC00FFFFu) == (0x60000000u | lo_tags[k])) {
-                w = (w & 0xFFFF0000u) | (vals[k] & 0xFFFFu);
-            }
+        if ((w & 0xFC1FFFFFu) == 0x3C00A000u) {
+            w = (w & 0xFFE00000u) | (pool_hi & 0xFFFFu);
+            patched++;
         }
         dst[i] = w;
-        if (w == 0x4E800020u) return 1;
+        if (w == 0x4E800020u) return (!expect_ctx || patched > 0) ? 1 : 0;
     }
     return 0;
 }
@@ -717,23 +724,25 @@ void Fh1NotifyThreadC(void *param) {
                     int pic_ok = 0;
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
-                        uint32_t vals[6];
-                        vals[0] = hv18_va;
-                        vals[1] = va;
-                        vals[2] = pool_base + 0x080u;
-                        vals[3] = pool_base + 0x0C0u;
-                        vals[4] = pool_base + 0x040u;
-                        vals[5] = pool_base + 0x000u;
+                        uint32_t pool_hi = (pool_base >> 16) & 0xFFFFu;
+                        volatile fh1_ctx_t *ctx = (volatile fh1_ctx_t *)((pool_hi << 16) | 0x0F00u);
+                        ctx->hv18_va   = hv18_va;
+                        ctx->hv17_va   = va;
+                        ctx->stub_one  = pool_base + 0x080u;
+                        ctx->stub_2181 = pool_base + 0x0C0u;
+                        ctx->stub_nui  = pool_base + 0x040u;
+                        ctx->stub_miss = pool_base + 0x000u;
                         uint32_t raw_hv18  = pool_base + 0x200u;
                         uint32_t raw_hv17  = pool_base + 0x400u;
                         uint32_t pool_hv18 = pool_base + 0x600u;
                         uint32_t pool_hv17 = pool_base + 0x700u;
-                        pic_ok = fh1_copy_code(vals[5], (const void *)fh1_c_stub_miss, vals)
-                               & fh1_copy_code(vals[4], (const void *)fh1_c_stub_nui,  vals)
-                               & fh1_copy_code(vals[2], (const void *)fh1_c_stub_one,  vals)
-                               & fh1_copy_code(vals[3], (const void *)fh1_c_stub_2181, vals)
-                               & fh1_copy_code(raw_hv18, (const void *)fh1_c_hv18_hook, vals)
-                               & fh1_copy_code(raw_hv17, (const void *)fh1_c_hv17_hook, vals);
+                        pic_ok = ((pool_base & 0xFFFFu) == 0u)
+                               & fh1_copy_code(ctx->stub_miss, (const void *)fh1_c_stub_miss, pool_hi, 0)
+                               & fh1_copy_code(ctx->stub_nui,  (const void *)fh1_c_stub_nui,  pool_hi, 0)
+                               & fh1_copy_code(ctx->stub_one,  (const void *)fh1_c_stub_one,  pool_hi, 0)
+                               & fh1_copy_code(ctx->stub_2181, (const void *)fh1_c_stub_2181, pool_hi, 0)
+                               & fh1_copy_code(raw_hv18,       (const void *)fh1_c_hv18_hook, pool_hi, 1)
+                               & fh1_copy_code(raw_hv17,       (const void *)fh1_c_hv17_hook, pool_hi, 1);
                         /* Register-preserving syscall wrappers (preserve r4..r12, CR, CTR across C hooks!) */
                         const uint32_t wrap_tpl[19] = {
                             0x7D8802A6u, 0x9181FFF8u, 0x9421FF90u,
