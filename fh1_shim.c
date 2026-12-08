@@ -628,6 +628,17 @@ NTSTATUS Fh1ThreadHookC(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r
     return ((fn_thr_t)d_thread.trampoline)(r3, r4, r5, r6, r7, r8, r9, r10, s1, s2);
 }
 
+static struct detour d_thread255 = {0};
+extern NTSTATUS Fh1Thread255Hook(void *r3, uint32_t r4, void *r5, void *r6, void *r7, void *r8, void *r9);
+NTSTATUS Fh1Thread255HookC(void *r3, uint32_t r4, void *r5, void *r6, void *r7, void *r8, void *r9) {
+    uint32_t sr = (uint32_t)(uintptr_t)r8;
+    if (g_fh1_launched && sr >= 0x82000000u && sr < 0x84000000u) {
+        fh1_decrypt_pal_image_direct(sr);
+    }
+    typedef NTSTATUS (*fn_t255_t)(void *, uint32_t, void *, void *, void *, void *, void *);
+    return ((fn_t255_t)d_thread255.trampoline)(r3, r4, r5, r6, r7, r8, r9);
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -1071,6 +1082,7 @@ void Fh1NotifyThreadC(void *param) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp;
             void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
+            void *p_thr255 = 0; XexGetProcedureAddress(krnl, 255, &p_thr255); if (p_thr255) detour_install(&d_thread255, "PsCreateSystemThread", p_thr255, (const void *)Fh1Thread255Hook);
         }
     }
 
