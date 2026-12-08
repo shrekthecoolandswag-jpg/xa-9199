@@ -39,7 +39,7 @@ extern uint32_t g_xam_stub_table[2500];
 #define ADDR_9199_XAM_UPDATE_DIALOG   0x818F8EE8
 
 /* Non-system user/title thread on hw thread 4 */
-#define XAM_THREAD_FLAGS (0x2u | (1u << 4) << 24)
+#define XAM_THREAD_FLAGS (0x0u | (1u << 4) << 24)
 
 /* Explicitly initialized globals so .bss size is strictly 0 */
 static struct detour d_getproc    = {0};
@@ -948,7 +948,7 @@ void Fh1NotifyThreadC(void *param) {
     /* no red ring lock */
 
     /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
-    interval = -2000000LL;
+    interval = -5000000LL;
     uint32_t last_cnt = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
