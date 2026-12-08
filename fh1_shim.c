@@ -544,6 +544,9 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
+typedef void (*pfnMmSetAddressProtect)(void *addr, uint32_t size, uint32_t protect);
+static pfnMmSetAddressProtect fn_MmSetAddressProtect = 0;
+
 static void Fh1DecryptLoadedModule(HMODULE hmod)
 {
     if (!hmod || (uintptr_t)hmod < 0x80000000u) return;
@@ -579,6 +582,10 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
     fh1_aes128_cbc_dec(rk, tkey, 16u);
     fh1_aes128_init(rk, tkey);
 
+    fh1_record_call(0x41455331u, base_va, tot_sz, hdr_va, ff_sz, (uint32_t)(uintptr_t)fn_MmSetAddressProtect); /* AES1 */
+    if (fn_MmSetAddressProtect) {
+        fn_MmSetAddressProtect((void *)base_va, tot_sz, 0x40u /* PAGE_EXECUTE_READWRITE */);
+    }
     uint32_t vptr = base_va;
     for (uint32_t o = 8u; o + 8u <= ff_sz; o += 8u) {
         uint32_t data_sz = rd_be32_u(hdr + ff_off + o);
@@ -996,6 +1003,9 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
+            void *p_mmp = 0;
+            XexGetProcedureAddress(krnl, 194 /* MmSetAddressProtect */, &p_mmp);
+            fn_MmSetAddressProtect = (pfnMmSetAddressProtect)p_mmp;
         }
     }
 
