@@ -205,7 +205,7 @@ uint32_t Fh1Hv15HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 fh1_record_call(0x44454352u, r4, len, *(volatile uint32_t *)p, res, 0u);
             }
             page_idx++;
-            return 0u;
+            return 1u;
         }
     }
     return res;
