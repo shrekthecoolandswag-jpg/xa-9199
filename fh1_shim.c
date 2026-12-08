@@ -438,7 +438,7 @@ NTSTATUS Fh1GetProcHook4D(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
-    if ((st < 0 || !out_addr || !*out_addr) && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) {
+    if (st < 0 || !out_addr || !*out_addr) {
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, (uint32_t)(uintptr_t)mod, (uint32_t)st, 0x4D5309C9u);
         if (out_addr) {
@@ -730,7 +730,7 @@ static void flush_log_to_hdd(void)
     {
         volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
         if (mb[0] != 0u && mb[0] != 0x38200000u) {
-            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], mb[3], mb[4]);
+            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], mb[4], mb[5]);
             mb[0] = 0u;
         }
     }
@@ -948,7 +948,7 @@ void Fh1NotifyThreadC(void *param) {
     /* no red ring lock */
 
     /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
-    interval = -10000000LL;
+    interval = -2000000LL;
     uint32_t last_cnt = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
