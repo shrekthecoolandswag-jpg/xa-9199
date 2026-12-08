@@ -546,6 +546,80 @@ static void fh1_copy_code(uint32_t dst_va, const void *src_fn, uint32_t cfg_va) 
     }
 }
 
+
+typedef struct {
+    uint32_t hv18_va;
+    uint32_t hv17_va;
+    uint32_t stub_miss;
+    uint32_t stub_nui;
+    uint32_t stub_one;
+    uint32_t stub_2181;
+} fh1_pool_cfg_t;
+
+static uint32_t __attribute__((noinline)) fh1_c_stub_miss(void) { return 0u; }
+static uint32_t __attribute__((noinline)) fh1_c_stub_nui(void)  { return 0x8007048Fu; }
+static uint32_t __attribute__((noinline)) fh1_c_stub_one(void)  { return 1u; }
+
+static uint32_t __attribute__((noinline)) fh1_c_stub_2181(uint32_t *out_info) {
+    if (out_info) {
+        out_info[0] = 0u;
+        out_info[1] = 0u;
+        out_info[2] = 0u;
+        out_info[3] = 0x8007048Fu;
+        out_info[4] = 0u;
+        out_info[5] = 0u;
+    }
+    return 0x8007048Fu;
+}
+
+static uint32_t __attribute__((noinline)) fh1_c_hv18_hook(uint32_t r3_hdr, uint32_t r4, uint32_t r5) {
+    fh1_pool_cfg_t *cfg = (fh1_pool_cfg_t *)0xA0000F00u;
+    if (r3_hdr >= 0x80000000u && r3_hdr < 0xA0000000u && (r3_hdr & 3u) == 0u) {
+        volatile uint32_t *hdr = (volatile uint32_t *)r3_hdr;
+        if (hdr[0] == 0x58455832u) {
+            for (uint32_t i = 0; i < 0x100u; i++) {
+                if (hdr[i] == 0x203CD600u) hdr[i] = 0x2023EF00u;
+            }
+            __asm__ volatile ("sync" ::: "memory");
+        }
+    }
+    typedef uint32_t (*hv18_fn_t)(uint32_t, uint32_t, uint32_t);
+    return ((hv18_fn_t)cfg->hv18_va)(r3_hdr, r4, r5);
+}
+
+static uint32_t __attribute__((noinline)) fh1_c_hv17_hook(uint32_t xex_hdr, uint32_t mod_handle, uint32_t imp_rec) {
+    fh1_pool_cfg_t *cfg = (fh1_pool_cfg_t *)0xA0000F00u;
+    typedef uint32_t (*hv17_fn_t)(uint32_t, uint32_t, uint32_t);
+    uint32_t res = ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, imp_rec);
+    if (res != 0u) return res;
+    uint32_t ord = imp_rec & 0xFFFFu;
+    if (ord == 799u) ord = 399u;
+    else if (ord == 803u) ord = 400u;
+    else if (ord == 804u) ord = 401u;
+    else if (ord == 845u) return cfg->stub_one;
+    else if (ord == 2181u) return cfg->stub_2181;
+    else if (ord >= 2100u) return cfg->stub_nui;
+    else return cfg->stub_miss;
+    return ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | ord);
+}
+
+static int fh1_copy_code(uint32_t dst_va, const void *src_fn, uint32_t cfg_va) {
+    const uint32_t *src = (const uint32_t *)src_fn;
+    volatile uint32_t *dst = (volatile uint32_t *)dst_va;
+    for (uint32_t i = 0; i < 128u; i++) {
+        uint32_t w = src[i];
+        if ((w >> 26) == 18u && (w & 1u)) return 0; /* Reject if GCC emitted any external relative bl call */
+        if ((w & 0xFC00FFFFu) == 0x3C00A000u) {
+            w = (w & 0xFFFF0000u) | ((cfg_va >> 16) & 0xFFFFu);
+        } else if ((w & 0xFC00FFFFu) == 0x60000F00u) {
+            w = (w & 0xFFFF0000u) | (cfg_va & 0xFFFFu);
+        }
+        dst[i] = w;
+        if (w == 0x4E800020u) return 1;
+    }
+    return 0;
+}
+
 static void flush_log_to_hdd(void)
 {
     static char out[16384];
@@ -711,7 +785,7 @@ void Fh1NotifyThreadC(void *param) {
                         if (phys != 0u && phys < 0x20000000u) pool_base = 0xA0000000u | phys;
                         else if (phys >= 0xA0000000u) pool_base = phys;
                     }
-                    fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_mmalloc, va, hv18_va, phys);
+                    int pic_ok = 0;
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
                         uint32_t cfg_va = pool_base + 0xF00u;
@@ -724,29 +798,32 @@ void Fh1NotifyThreadC(void *param) {
                         cfg->stub_2181 = pool_base + 0x0C0u;
                         uint32_t pool_hv18 = pool_base + 0x200u;
                         uint32_t pool_hv17 = pool_base + 0x400u;
-                        fh1_copy_code(cfg->stub_miss, (const void *)fh1_c_stub_miss, cfg_va);
-                        fh1_copy_code(cfg->stub_nui,  (const void *)fh1_c_stub_nui,  cfg_va);
-                        fh1_copy_code(cfg->stub_one,  (const void *)fh1_c_stub_one,  cfg_va);
-                        fh1_copy_code(cfg->stub_2181, (const void *)fh1_c_stub_2181, cfg_va);
-                        fh1_copy_code(pool_hv18,      (const void *)fh1_c_hv18_hook, cfg_va);
-                        fh1_copy_code(pool_hv17,      (const void *)fh1_c_hv17_hook, cfg_va);
-                        for (uint32_t off = 0; off < 0x1000u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
-                        volatile uint32_t *cave = (volatile uint32_t *)0x80076D78u;
-                        cave[0] = 0x38600000u;
-                        cave[1] = 0x4E800020u;
-                        stub18_va = 0x80076D80u;
-                        cave[2] = 0x3D800000u | ((pool_hv18 >> 16) & 0xFFFFu);
-                        cave[3] = 0x618C0000u | (pool_hv18 & 0xFFFFu);
-                        cave[4] = 0x7D8903A6u;
-                        cave[5] = 0x4E800420u;
-                        stub17_va = 0x80076D90u;
-                        cave[6] = 0x3D800000u | ((pool_hv17 >> 16) & 0xFFFFu);
-                        cave[7] = 0x618C0000u | (pool_hv17 & 0xFFFFu);
-                        cave[8] = 0x7D8903A6u;
-                        cave[9] = 0x4E800420u;
-                        for (uint32_t off = 0; off < 40u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80076D78u + off) : "memory");
-                        __asm__ volatile ("sync\n\tisync" ::: "memory");
+                        pic_ok = fh1_copy_code(cfg->stub_miss, (const void *)fh1_c_stub_miss, cfg_va)
+                               & fh1_copy_code(cfg->stub_nui,  (const void *)fh1_c_stub_nui,  cfg_va)
+                               & fh1_copy_code(cfg->stub_one,  (const void *)fh1_c_stub_one,  cfg_va)
+                               & fh1_copy_code(cfg->stub_2181, (const void *)fh1_c_stub_2181, cfg_va)
+                               & fh1_copy_code(pool_hv18,      (const void *)fh1_c_hv18_hook, cfg_va)
+                               & fh1_copy_code(pool_hv17,      (const void *)fh1_c_hv17_hook, cfg_va);
+                        if (pic_ok) {
+                            for (uint32_t off = 0; off < 0x1000u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
+                            volatile uint32_t *cave = (volatile uint32_t *)0x80076D78u;
+                            cave[0] = 0x38600000u;
+                            cave[1] = 0x4E800020u;
+                            stub18_va = 0x80076D80u;
+                            cave[2] = 0x3D800000u | ((pool_hv18 >> 16) & 0xFFFFu);
+                            cave[3] = 0x618C0000u | (pool_hv18 & 0xFFFFu);
+                            cave[4] = 0x7D8903A6u;
+                            cave[5] = 0x4E800420u;
+                            stub17_va = 0x80076D90u;
+                            cave[6] = 0x3D800000u | ((pool_hv17 >> 16) & 0xFFFFu);
+                            cave[7] = 0x618C0000u | (pool_hv17 & 0xFFFFu);
+                            cave[8] = 0x7D8903A6u;
+                            cave[9] = 0x4E800420u;
+                            for (uint32_t off = 0; off < 40u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80076D78u + off) : "memory");
+                            __asm__ volatile ("sync\n\tisync" ::: "memory");
+                        }
                     }
+                    fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_mmalloc, va, (uint32_t)pic_ok, phys);
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
