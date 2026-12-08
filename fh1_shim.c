@@ -780,9 +780,22 @@ void Fh1SysFlushThreadC(void *param) {
     uint32_t last_cnt = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &wait);
-        if (g_fh1_launched && g_fh1_log.count != last_cnt) {
-            last_cnt = g_fh1_log.count;
-            flush_log_to_hdd();
+        if (g_fh1_launched) {
+            static int ram_checked = 0;
+            if (!ram_checked) {
+                ram_checked = 1;
+                typedef uint32_t (*pfnMmPhys)(void *);
+                HMODULE krnl = 0; void *p_mmp = 0;
+                XexGetModuleHandle("xboxkrnl.exe", &krnl);
+                if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
+                uint32_t ph0 = p_mmp ? ((pfnMmPhys)p_mmp)((void *)0x82000000u) : 0u;
+                uint32_t mz0 = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)(0x80000000u | ph0) : 0u;
+                fh1_record_call(0x52414D43u, ph0, mz0, 0u, 0u, 0u);
+            }
+            if (g_fh1_log.count != last_cnt) {
+                last_cnt = g_fh1_log.count;
+                flush_log_to_hdd();
+            }
         }
     }
 }
