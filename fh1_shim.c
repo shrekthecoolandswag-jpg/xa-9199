@@ -433,6 +433,7 @@ static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const
     }
 }
 
+static void flush_log_to_hdd(void);
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -449,7 +450,6 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     return st;
 }
 
-static void flush_log_to_hdd(void);
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
