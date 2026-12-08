@@ -161,22 +161,6 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
-static uint32_t g_orig_aeskey = 0;
-extern void Fh1BasicAesKeyHook(void *state, const uint8_t *key);
-void Fh1BasicAesKeyHookC(void *state, const uint8_t *key) {
-    typedef void (*pfnAesKey)(void *, const uint8_t *);
-    if (g_fh1_launched) {
-        static const uint8_t tkey[16] = {
-            0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
-            0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
-        };
-        fh1_record_call(0x44454352u, (uint32_t)(uintptr_t)state, *(const uint32_t *)key, *(const uint32_t *)tkey, 0u, 0u);
-        ((pfnAesKey)g_orig_aeskey)(state, tkey);
-        return;
-    }
-    ((pfnAesKey)g_orig_aeskey)(state, key);
-}
-
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
@@ -691,16 +675,21 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
         g_fh1_launched = 1;
         volatile uint32_t *call_site = (volatile uint32_t *)0x8007A2FCu;
         uint32_t stub_va = 0x800701A8u;
+        uint32_t key_va  = 0x800701B8u;
         volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
+        volatile uint32_t *k_ptr  = (volatile uint32_t *)key_va;
         if ((*call_site & 0xFC000003u) == 0x48000001u) {
             int32_t orig_off = (int32_t)(*call_site & 0x03FFFFFCu);
             if (orig_off & 0x02000000) orig_off |= (int32_t)0xFC000000u;
-            g_orig_aeskey = 0x8007A2FCu + (uint32_t)orig_off;
-            uint32_t dst = (uint32_t)(uintptr_t)Fh1BasicAesKeyHook;
-            st_ptr[0] = 0x3D600000u | ((dst >> 16) & 0xFFFFu);
-            st_ptr[1] = 0x616B0000u | (dst & 0xFFFFu);
-            st_ptr[2] = 0x7D6903A6u;
-            st_ptr[3] = 0x4E800420u;
+            uint32_t orig_aeskey = 0x8007A2FCu + (uint32_t)orig_off;
+            k_ptr[0] = 0x36F44C67u;
+            k_ptr[1] = 0xC8028540u;
+            k_ptr[2] = 0xA38C713Fu;
+            k_ptr[3] = 0x41AF880Au;
+            st_ptr[0] = 0x3C808007u; /* lis r4, 0x8007 */
+            st_ptr[1] = 0x608401B8u; /* ori r4, r4, 0x01B8 */
+            int32_t tail_rel = (int32_t)(orig_aeskey - (stub_va + 8u));
+            st_ptr[2] = 0x48000000u | ((uint32_t)tail_rel & 0x03FFFFFCu); /* b orig_aeskey */
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub_va) : "memory");
             saved_a2fc = *call_site;
             int32_t nrel = (int32_t)(stub_va - 0x8007A2FCu);

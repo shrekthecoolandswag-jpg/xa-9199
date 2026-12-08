@@ -25,7 +25,6 @@
     NV64_THUNK Fh1NotifyThread, Fh1NotifyThreadC
     NV64_THUNK Fh1SysFlushThread, Fh1SysFlushThreadC
     NV64_THUNK Fh1CrashFlush, Fh1CrashFlushC
-    NV64_THUNK Fh1BasicAesKeyHook, Fh1BasicAesKeyHookC
     NV64_THUNK Fh1ThreadHook, Fh1ThreadHookC
     NV64_THUNK Fh1Thread255Hook, Fh1Thread255HookC
     NV64_THUNK Fh1EntryProbe, Fh1EntryProbeC
