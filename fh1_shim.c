@@ -438,6 +438,14 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
+    if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
+        uint32_t n = g_hv17_cnt;
+        if (n > 64) n = 64;
+        for (uint32_t i = 0; i < n; i++) {
+            fh1_record_call(0x48563137 /* HV17 */, g_hv17_ords[i], i, n, 0, 0);
+        }
+        flush_log_to_hdd();
+    }
     return st;
 }
 
