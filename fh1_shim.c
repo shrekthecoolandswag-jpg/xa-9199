@@ -174,6 +174,31 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 patched++;
             }
         }
+        /* Strip post-9199 XEX2 optional headers & SystemFlags in RAM so 9199 does not abort to DASHPACK */
+        if (hdr[0] == 0x58455832u && hdr[5] > 0u && hdr[5] < 256u) {
+            uint32_t cnt = hdr[5], kept = 0u;
+            for (uint32_t i = 0; i < cnt; i++) {
+                uint32_t hid = hdr[6u + i * 2u];
+                uint32_t val = hdr[7u + i * 2u];
+                if (hid == 0x000002FFu || hid == 0x000003FFu || hid == 0x00010100u ||
+                    hid == 0x00010201u || hid == 0x000103FFu || hid == 0x00018002u ||
+                    hid == 0x000200FFu || hid == 0x00030000u || hid == 0x00040006u) {
+                    if (hid == 0x00030000u) val = 0u;
+                    hdr[6u + kept * 2u] = hid;
+                    hdr[7u + kept * 2u] = val;
+                    kept++;
+                }
+            }
+            for (uint32_t i = kept; i < cnt; i++) {
+                hdr[6u + i * 2u] = 0u;
+                hdr[7u + i * 2u] = 0u;
+            }
+            hdr[5] = kept;
+            for (uint32_t off = 0; off < 0x1000u; off += 128u) {
+                __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)hdr + off) : "memory");
+            }
+            __asm__ volatile ("sync" ::: "memory");
+        }
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
     if (patched || res != 0) {
