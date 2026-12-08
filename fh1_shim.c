@@ -546,6 +546,13 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
 
 extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
 
+static struct detour d_ep = {0};
+extern void Fh1EntryProbe(void);
+void Fh1EntryProbeC(void) {
+    fh1_record_call(0x45503030u, 0x82A6FBC0u, 0u, 0u, 0u, 0u);
+    ((void (*)(void))d_ep.trampoline)();
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -553,6 +560,9 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
+        if (st >= 0 && *(volatile uint32_t *)0x82A6FBC0u == 0x7D8802A6u) {
+            detour_install(&d_ep, "Fh1Entry", (void *)0x82A6FBC0u, (const void *)Fh1EntryProbe);
+        }
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
         for (uint32_t i = 0; i < n; i++) {
