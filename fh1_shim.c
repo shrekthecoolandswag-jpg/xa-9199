@@ -550,14 +550,14 @@ static HMODULE *p_XexExecutableModuleHandle = 0;
 
 static void Fh1DecryptLoadedModule(HMODULE hmod)
 {
-    if (!hmod || (uintptr_t)hmod < 0x80000000u) return;
+    if (!hmod || (uintptr_t)hmod < 0x30000000u) return;
     volatile uint8_t *ldr = (volatile uint8_t *)hmod;
     uint32_t base_va = rd_be32_u(ldr + 0x18u);
     uint32_t tot_sz  = rd_be32_u(ldr + 0x20u);
     uint32_t hdr_va  = rd_be32_u(ldr + 0x58u);
     fh1_record_call(0x41455330u, base_va, tot_sz, hdr_va, rd_be32_u(ldr + 0x54u), rd_be32_u(ldr + 0x5Cu)); /* AES0 */
     if (base_va < 0x82000000u || base_va >= 0x90000000u || tot_sz < 0x1000u || tot_sz > 0x04000000u) return;
-    if ((hdr_va & 0xF0000003u) != 0x80000000u) return;
+    if (hdr_va < 0x30000000u || (hdr_va & 3u) != 0u) return;
 
     volatile uint8_t *hdr = (volatile uint8_t *)hdr_va;
     if (rd_be32_u(hdr) != 0x58455832u) return; /* "XEX2" */
