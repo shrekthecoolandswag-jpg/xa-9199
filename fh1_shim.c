@@ -174,15 +174,13 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 patched++;
             }
         }
-        /* Strip post-9199 XEX2 optional headers & SystemFlags in RAM so 9199 does not abort to DASHPACK */
+        /* Strip ONLY the 3 post-9199 XEX2 optional headers & clear SystemFlags (keep stack/heap/workspace headers!) */
         if (hdr[0] == 0x58455832u && hdr[5] > 0u && hdr[5] < 256u) {
             uint32_t cnt = hdr[5], kept = 0u;
             for (uint32_t i = 0; i < cnt; i++) {
                 uint32_t hid = hdr[6u + i * 2u];
                 uint32_t val = hdr[7u + i * 2u];
-                if (hid == 0x000002FFu || hid == 0x000003FFu || hid == 0x00010100u ||
-                    hid == 0x00010201u || hid == 0x000103FFu || hid == 0x00018002u ||
-                    hid == 0x000200FFu || hid == 0x00030000u || hid == 0x00040006u) {
+                if (hid != 0x000183FFu && hid != 0x000405FFu && hid != 0x000407FFu) {
                     if (hid == 0x00030000u) val = 0u;
                     hdr[6u + kept * 2u] = hid;
                     hdr[7u + kept * 2u] = val;
@@ -201,6 +199,33 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
         }
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
+    if (r3 >= 0x80000000u && r4 >= 0x1000u && (r3 & 0xFu) == 0u && *(volatile uint32_t *)r3 == 0x6C22B760u) {
+        typedef void (*pfnAesKey)(void *, const uint8_t *);
+        typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
+        HMODULE krnl = 0; void *p_akey = 0, *p_acbc = 0;
+        XexGetModuleHandle("xboxkrnl.exe", &krnl);
+        if (krnl) {
+            XexGetProcedureAddress(krnl, 354, &p_akey);
+            XexGetProcedureAddress(krnl, 356, &p_acbc);
+        }
+        if (p_akey && p_acbc) {
+            static const uint8_t tkey[16] = {
+                0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
+                0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+            };
+            uint8_t ksched[512] = {0};
+            uint8_t iv[16] = {0};
+            uint8_t *p = (uint8_t *)r3;
+            uint32_t len = r4 & ~0xFu;
+            ((pfnAesKey)p_akey)(ksched, tkey);
+            ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
+            for (uint32_t off = 0; off < len; off += 128u) {
+                __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
+            }
+            __asm__ volatile ("sync\n\tisync" ::: "memory");
+            fh1_record_call(0x44454352u, r3, r4, *(volatile uint32_t *)r3, r5, 0u);
+        }
+    }
     if (patched || res != 0) {
         fh1_record_call(0x48563138 /* HV18 */, res, (uint32_t)patched, r3, r4, r5);
     }
