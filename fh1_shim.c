@@ -475,6 +475,77 @@ static void hex8(char *dst, uint32_t v)
     for (int i = 7; i >= 0; i--) { dst[i] = h[v & 0xF]; v >>= 4; }
 }
 
+
+typedef struct {
+    uint32_t hv18_va;
+    uint32_t hv17_va;
+    uint32_t stub_miss;
+    uint32_t stub_nui;
+    uint32_t stub_one;
+    uint32_t stub_2181;
+} fh1_pool_cfg_t;
+
+static uint32_t __attribute__((noinline)) fh1_c_stub_miss(void) { return 0u; }
+static uint32_t __attribute__((noinline)) fh1_c_stub_nui(void)  { return 0x8007048Fu; }
+static uint32_t __attribute__((noinline)) fh1_c_stub_one(void)  { return 1u; }
+
+static uint32_t __attribute__((noinline)) fh1_c_stub_2181(uint32_t *out_info) {
+    if (out_info) {
+        out_info[0] = 0u;
+        out_info[1] = 0u;
+        out_info[2] = 0u;
+        out_info[3] = 0x8007048Fu;
+        out_info[4] = 0u;
+        out_info[5] = 0u;
+    }
+    return 0x8007048Fu;
+}
+
+static uint32_t __attribute__((noinline)) fh1_c_hv18_hook(uint32_t r3_hdr, uint32_t r4, uint32_t r5) {
+    fh1_pool_cfg_t *cfg = (fh1_pool_cfg_t *)0xA0000F00u;
+    if (r3_hdr >= 0x80000000u && r3_hdr < 0xA0000000u && (r3_hdr & 3u) == 0u) {
+        volatile uint32_t *hdr = (volatile uint32_t *)r3_hdr;
+        if (hdr[0] == 0x58455832u) {
+            for (uint32_t i = 0; i < 0x100u; i++) {
+                if (hdr[i] == 0x203CD600u) hdr[i] = 0x2023EF00u;
+            }
+            __asm__ volatile ("sync" ::: "memory");
+        }
+    }
+    typedef uint32_t (*hv18_fn_t)(uint32_t, uint32_t, uint32_t);
+    return ((hv18_fn_t)cfg->hv18_va)(r3_hdr, r4, r5);
+}
+
+static uint32_t __attribute__((noinline)) fh1_c_hv17_hook(uint32_t xex_hdr, uint32_t mod_handle, uint32_t imp_rec) {
+    fh1_pool_cfg_t *cfg = (fh1_pool_cfg_t *)0xA0000F00u;
+    typedef uint32_t (*hv17_fn_t)(uint32_t, uint32_t, uint32_t);
+    uint32_t res = ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, imp_rec);
+    if (res != 0u) return res;
+    uint32_t ord = imp_rec & 0xFFFFu;
+    if (ord == 799u) return ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 399u);
+    if (ord == 803u) return ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 400u);
+    if (ord == 804u) return ((hv17_fn_t)cfg->hv17_va)(xex_hdr, mod_handle, (imp_rec & 0xFFFF0000u) | 401u);
+    if (ord == 845u) return cfg->stub_one;
+    if (ord == 2181u) return cfg->stub_2181;
+    if (ord >= 2100u) return cfg->stub_nui;
+    return cfg->stub_miss;
+}
+
+static void fh1_copy_code(uint32_t dst_va, const void *src_fn, uint32_t cfg_va) {
+    const uint32_t *src = (const uint32_t *)src_fn;
+    volatile uint32_t *dst = (volatile uint32_t *)dst_va;
+    for (uint32_t i = 0; i < 128u; i++) {
+        uint32_t w = src[i];
+        if ((w & 0xFC00FFFFu) == 0x3C00A000u) {
+            w = (w & 0xFFFF0000u) | ((cfg_va >> 16) & 0xFFFFu);
+        } else if ((w & 0xFC00FFFFu) == 0x60000F00u) {
+            w = (w & 0xFFFF0000u) | (cfg_va & 0xFFFFu);
+        }
+        dst[i] = w;
+        if (w == 0x4E800020u) break;
+    }
+}
+
 static void flush_log_to_hdd(void)
 {
     static char out[16384];
@@ -631,31 +702,49 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t hv18_va = va + 0x10u;
                     uint32_t stub18_va = 0, stub17_va = 0;
                     int redirected = 0, redir18 = 0;
-                    /* Verified 352-byte zero-filled RWX .xedata padding (0x80060CA0..0x80060DFC): we use 348 bytes (0x80060CA0..0x80060DF8), strictly before 0x80060E00! */
-                    uint32_t pool_base = 0x80060CA0u;
-                    fh1_record_call(0x504F4F4C, pool_base, 348u, va, hv18_va, 0x80060DF8u);
-                    if (*(volatile uint32_t *)hv18_va == 0x38000018u) {
+                    void *p_mmalloc = 0;
+                    XexGetProcedureAddress(krnl, 186u, &p_mmalloc);
+                    uint32_t phys = 0, pool_base = 0;
+                    if (p_mmalloc) {
+                        typedef uint32_t (*fn_mm_t)(uint32_t, uint32_t);
+                        phys = ((fn_mm_t)p_mmalloc)(0x1000u, 0x40u);
+                        if (phys != 0u && phys < 0x20000000u) pool_base = 0xA0000000u | phys;
+                        else if (phys >= 0xA0000000u) pool_base = phys;
+                    }
+                    fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_mmalloc, va, hv18_va, phys);
+                    if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
-                        volatile uint32_t *pool = (volatile uint32_t *)pool_base;
-                        uint32_t s_miss = pool_base + 0u * 4u;
-                        uint32_t s_nui  = pool_base + 2u * 4u;
-                        uint32_t s_one  = pool_base + 5u * 4u;
-                        uint32_t s_2181 = pool_base + 7u * 4u;
-                        stub18_va       = pool_base + 20u * 4u;
-                        stub17_va       = pool_base + 43u * 4u;
-                        *(pool + 0) = 0x38600000u; *(pool + 1) = 0x4E800020u;
-                        *(pool + 2) = 0x3C608007u; *(pool + 3) = 0x6063048Fu; *(pool + 4) = 0x4E800020u;
-                        *(pool + 5) = 0x38600001u; *(pool + 6) = 0x4E800020u;
-                        const uint32_t c2181[] = {0x3D608007u,0x616B048Fu,0x2B030000u,0x419A0020u,0x39400000u,0x91430000u,0x91430004u,0x91430008u,0x9163000Cu,0x91430010u,0x91430014u,0x7D635B78u,0x4E800020u};
-                        for (uint32_t i = 0; i < 13; i++) *(pool + 7 + i) = *(c2181 + i);
-                        int32_t rel18 = (int32_t)(hv18_va - (stub18_va + 22u * 4u));
-                        const uint32_t ch18[] = {0x3D605845u,0x616B5832u,0x7C8A2378u,0x5549003Cu,0x2F098000u,0x409A0044u,0x818A0000u,0x7C0C5800u,0x40820038u,0x39200100u,0x7D2903A6u,0x3D60203Cu,0x616BD600u,0x818A0000u,0x7C0C5800u,0x40820010u,0x3D802023u,0x618CEF00u,0x918A0000u,0x394A0004u,0x4200FFE4u,0x7C0004ACu,0x48000000u|((uint32_t)rel18&0x03FFFFFCu)};
-                        for (uint32_t i = 0; i < 23; i++) *(pool + 20 + i) = *(ch18 + i);
-                        int32_t c17a = (int32_t)(va - (stub17_va + 7u * 4u));
-                        int32_t c17b = (int32_t)(va - (stub17_va + 21u * 4u));
-                        const uint32_t ch17[] = {0x7D8802A6u,0x9181FFF8u,0xFBC1FFE8u,0xFBE1FFF0u,0x9421FFD0u,0x7C7F1B78u,0x7C9E2378u,0x48000001u|((uint32_t)c17a&0x03FFFFFCu),0x2B030000u,0x409A0080u,0x2B1E031Fu,0x409A000Cu,0x3880018Fu,0x48000020u,0x2B1E0323u,0x409A000Cu,0x38800190u,0x48000010u,0x2B1E0324u,0x409A0010u,0x38800191u,0x7FE3FB78u,0x48000001u|((uint32_t)c17b&0x03FFFFFCu),0x48000048u,0x2B1E034Du,0x409A0010u,0x3C600000u|((s_one>>16)&0xFFFFu),0x60630000u|(s_one&0xFFFFu),0x48000034u,0x2B1E0885u,0x409A0010u,0x3C600000u|((s_2181>>16)&0xFFFFu),0x60630000u|(s_2181&0xFFFFu),0x48000020u,0x2B1E0834u,0x3C600000u|((s_miss>>16)&0xFFFFu),0x60630000u|(s_miss&0xFFFFu),0x4198000Cu,0x3C600000u|((s_nui>>16)&0xFFFFu),0x60630000u|(s_nui&0xFFFFu),0x38210030u,0x8181FFF8u,0x7D8803A6u,0xEBC1FFE8u,0xEBE1FFF0u,0x4E800020u};
-                        for (uint32_t i = 0; i < 46; i++) *(pool + 43 + i) = *(ch17 + i);
-                        for (uint32_t off = 0; off < 0x160u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool + off) : "memory");
+                        uint32_t cfg_va = pool_base + 0xF00u;
+                        fh1_pool_cfg_t *cfg = (fh1_pool_cfg_t *)cfg_va;
+                        cfg->hv18_va   = hv18_va;
+                        cfg->hv17_va   = va;
+                        cfg->stub_miss = pool_base + 0x000u;
+                        cfg->stub_nui  = pool_base + 0x040u;
+                        cfg->stub_one  = pool_base + 0x080u;
+                        cfg->stub_2181 = pool_base + 0x0C0u;
+                        uint32_t pool_hv18 = pool_base + 0x200u;
+                        uint32_t pool_hv17 = pool_base + 0x400u;
+                        fh1_copy_code(cfg->stub_miss, (const void *)fh1_c_stub_miss, cfg_va);
+                        fh1_copy_code(cfg->stub_nui,  (const void *)fh1_c_stub_nui,  cfg_va);
+                        fh1_copy_code(cfg->stub_one,  (const void *)fh1_c_stub_one,  cfg_va);
+                        fh1_copy_code(cfg->stub_2181, (const void *)fh1_c_stub_2181, cfg_va);
+                        fh1_copy_code(pool_hv18,      (const void *)fh1_c_hv18_hook, cfg_va);
+                        fh1_copy_code(pool_hv17,      (const void *)fh1_c_hv17_hook, cfg_va);
+                        for (uint32_t off = 0; off < 0x1000u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
+                        volatile uint32_t *cave = (volatile uint32_t *)0x80076D78u;
+                        cave[0] = 0x38600000u;
+                        cave[1] = 0x4E800020u;
+                        stub18_va = 0x80076D80u;
+                        cave[2] = 0x3D800000u | ((pool_hv18 >> 16) & 0xFFFFu);
+                        cave[3] = 0x618C0000u | (pool_hv18 & 0xFFFFu);
+                        cave[4] = 0x7D8903A6u;
+                        cave[5] = 0x4E800420u;
+                        stub17_va = 0x80076D90u;
+                        cave[6] = 0x3D800000u | ((pool_hv17 >> 16) & 0xFFFFu);
+                        cave[7] = 0x618C0000u | (pool_hv17 & 0xFFFFu);
+                        cave[8] = 0x7D8903A6u;
+                        cave[9] = 0x4E800420u;
+                        for (uint32_t off = 0; off < 40u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80076D78u + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
