@@ -544,11 +544,18 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
+#include "fh1_lzx.h"
+extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+typedef void *(*pfnMmAllocPhys)(uint32_t f, uint32_t sz, uint32_t p);
+typedef void (*pfnMmFreePhys)(uint32_t f, void *b);
+static pfnMmAllocPhys fn_MmAllocPhys = 0;
+static pfnMmFreePhys fn_MmFreePhys = 0;
+static void *p_NtReadFile = 0;
 typedef uint32_t (*pfnMmGetPhysicalAddress)(void *addr);
 static pfnMmGetPhysicalAddress fn_MmGetPhysicalAddress = 0;
 static HMODULE *p_XexExecutableModuleHandle = 0;
 
-static void Fh1DecryptLoadedModule(HMODULE hmod)
+static void Fh1DecryptLoadedModule(HMODULE hmod, const char *xex_path)
 {
     if (!hmod || (uintptr_t)hmod < 0x30000000u) return;
     volatile uint8_t *ldr = (volatile uint8_t *)hmod;
@@ -576,47 +583,58 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
     fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_va, ff_off, enc_dbg, cert_phys); /* AES2 */
     if (!ff_off || cert_off == 0u || cert_phys == 0u) return;
 
-    uint32_t ff_sz    = rd_be32_u(hdr + ff_off);
-    uint16_t enc_type = ((uint16_t)hdr[ff_off + 4u] << 8) | (uint16_t)hdr[ff_off + 5u];
-    if (enc_type != 1u || ff_sz < 16u) return;
-
+    uint32_t ff_sz = rd_be32_u(hdr + ff_off);
+    uint16_t enc = ((uint16_t)hdr[ff_off+4u]<<8)|hdr[ff_off+5u], cmp = ((uint16_t)hdr[ff_off+6u]<<8)|hdr[ff_off+7u];
+    if (enc != 1u || ff_sz < 16u || !fn_MmGetPhysicalAddress) return;
     static const uint8_t rkey[16] = {0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91};
     uint8_t rk[176], tkey[16], iv[16] = {0};
-    volatile uint8_t *cert_kptr = (volatile uint8_t *)(0x80000000u | cert_phys);
-    for (int b = 0; b < 16; b++) tkey[b] = cert_kptr[b];
-    fh1_aes128_init(rk, rkey);
-    fh1_aes128_cbc_dec(rk, tkey, 16u);
-    fh1_aes128_init(rk, tkey);
-
-    fh1_record_call(0x41455331u, base_va, tot_sz, hdr_va, ff_sz, (uint32_t)(uintptr_t)fn_MmGetPhysicalAddress); /* AES1 */
+    volatile uint8_t *ck = (volatile uint8_t *)(0x80000000u | cert_phys);
+    for (int b = 0; b < 16; b++) tkey[b] = ck[b];
+    fh1_aes128_init(rk, rkey); fh1_aes128_cbc_dec(rk, tkey, 16u); fh1_aes128_init(rk, tkey);
+    fh1_record_call(0x41455331u, base_va, tot_sz, cmp, ff_sz, (uint32_t)(uintptr_t)p_NtReadFile);
     flush_log_to_hdd();
-    if (!fn_MmGetPhysicalAddress) return;
-    uint32_t vptr = base_va;
-    for (uint32_t o = 8u; o + 8u <= ff_sz; o += 8u) {
-        uint32_t data_sz = rd_be32_u(hdr + ff_off + o);
-        uint32_t zero_sz = rd_be32_u(hdr + ff_off + o + 4u);
-        uint32_t dlen = data_sz & ~15u;
-        if (dlen > 0u && (vptr - base_va) + dlen <= tot_sz) {
-            uint32_t done = 0u;
-            while (done < dlen) {
-                uint32_t cur_va = vptr + done;
-                uint32_t page_rem = 0x1000u - (cur_va & 0xFFFu);
-                uint32_t step = (dlen - done < page_rem) ? (dlen - done) : page_rem;
-                uint32_t phys = fn_MmGetPhysicalAddress((void *)cur_va);
-                if (phys != 0u && phys < 0x20000000u && (phys & 0xFFFu) == 0u) {
-                    uint8_t *kptr = (uint8_t *)(0x80000000u | phys);
-                    fh1_aes128_cbc_dec_iv(rk, kptr, step, iv);
-                    for (uint32_t c = 0u; c < step; c += 32u) {
-                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %1" : : "r"(kptr + c), "r"(cur_va + c) : "memory");
+    if (cmp != 1u || !fn_MmAllocPhys || !fn_MmFreePhys || !p_NtReadFile || !xex_path) return;
+    uint32_t pe_off = rd_be32_u(hdr + 8u), wsz = rd_be32_u(hdr + ff_off + 8u), bsz = rd_be32_u(hdr + ff_off + 12u);
+    uint8_t *pool = (uint8_t *)fn_MmAllocPhys(0u, sizeof(fh1_lzx_t) + 0x49000u + wsz, 4u);
+    if (!pool) return;
+    fh1_lzx_t *lzx = (fh1_lzx_t *)pool;
+    uint8_t *bbuf = pool + sizeof(fh1_lzx_t), *fout = bbuf + 0x40000u, *wbuf = fout + 0x8000u;
+    fh1_lzx_init(lzx, wbuf, wsz);
+    uint16_t plen = (uint16_t)__builtin_strlen(xex_path);
+    ANSI_STRING as = { plen, (uint16_t)(plen+1), (char *)xex_path };
+    OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 }; IO_STATUS_BLOCK iosb = {0}; HANDLE fh = NULL;
+    const uint32_t rargs[9] = { (uint32_t)&fh, 0x80100000u, (uint32_t)&oa, (uint32_t)&iosb, 0u, 0x80u, 1u, 1u, 0x60u };
+    int64_t fpos = (int64_t)pe_off; uint32_t opos = 0u; int err = 0;
+    if ((int32_t)xa_kcall9(rargs, (void *)NtCreateFile) >= 0 && fh) {
+        while (bsz > 0u && bsz <= 0x40000u && opos < tot_sz) {
+            const uint32_t rdargs[9] = { (uint32_t)fh, 0u, 0u, 0u, (uint32_t)&iosb, (uint32_t)bbuf, bsz, (uint32_t)&fpos, 0u };
+            if ((int32_t)xa_kcall9(rdargs, p_NtReadFile) < 0) { err = -10; break; }
+            fpos += (int64_t)bsz; fh1_aes128_cbc_dec_iv(rk, bbuf, bsz & ~15u, iv);
+            uint32_t nblk = rd_be32_u(bbuf); const uint8_t *p = bbuf + 24u, *pe = bbuf + bsz;
+            while (p + 2u <= pe && opos < tot_sz) {
+                uint16_t csz = ((uint16_t)p[0]<<8)|p[1]; p += 2u;
+                if (!csz || p + csz > pe) break;
+                uint32_t flen = (tot_sz - opos >= 0x8000u) ? 0x8000u : (tot_sz - opos);
+                if ((err = fh1_lzx_dec(lzx, p, csz, fout, flen)) != 0) break;
+                for (uint32_t pg = 0u; pg < flen; pg += 0x1000u) {
+                    uint32_t cva = base_va + opos + pg, phys = fn_MmGetPhysicalAddress((void *)cva);
+                    if (phys != 0u && phys < 0x20000000u && (phys & 0xFFFu) == 0u) {
+                        uint8_t *kp = (uint8_t *)(0x80000000u | phys);
+                        __builtin_memcpy(kp, fout + pg, 0x1000u);
+                        for (uint32_t c = 0u; c < 0x1000u; c += 32u)
+                            __asm__ volatile ("dcbst 0,%0\n\tsync\n\ticbi 0,%1"::"r"(kp+c),"r"(cva+c):"memory");
                     }
                 }
-                done += step;
+                opos += flen; p += csz;
             }
+            if (err) break;
+            bsz = nblk;
         }
-        vptr += data_sz + zero_sz;
-    }
-    __asm__ volatile ("sync\n\tisync" ::: "memory");
-    fh1_record_call(0x41455344u, base_va, tot_sz, rd_be32_u((volatile uint8_t *)base_va), rd_be32_u((volatile uint8_t *)(base_va + 0x10000u)), ff_sz);
+        NtClose(fh);
+    } else err = -20;
+    fn_MmFreePhys(0u, pool);
+    __asm__ volatile ("sync\n\tisync":::"memory");
+    fh1_record_call(0x41455344u, opos, (uint32_t)err, rd_be32_u((volatile uint8_t *)base_va), rd_be32_u((volatile uint8_t *)(base_va+0x10000u)), ff_sz);
 }
 
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
@@ -629,7 +647,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             HMODULE h = (mod && *mod) ? *mod : 0;
             if (!h && p_XexExecutableModuleHandle) h = *p_XexExecutableModuleHandle;
             fh1_record_call(0x484D4F44u, (uint32_t)(uintptr_t)mod, (uint32_t)(uintptr_t)p_XexExecutableModuleHandle, (uint32_t)(uintptr_t)h, 0u, 0u); /* HMOD */
-            if (h) Fh1DecryptLoadedModule(h);
+            if (h) Fh1DecryptLoadedModule(h, name);
         }
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
@@ -1022,6 +1040,7 @@ void Fh1NotifyThreadC(void *param) {
             void *p_mmp = 0;
             XexGetProcedureAddress(krnl, 190 /* MmGetPhysicalAddress */, &p_mmp);
             fn_MmGetPhysicalAddress = (pfnMmGetPhysicalAddress)p_mmp;
+            void *p1=0,*p2=0,*p3=0; XexGetProcedureAddress(krnl,185,&p1); XexGetProcedureAddress(krnl,188,&p2); XexGetProcedureAddress(krnl,240,&p3); fn_MmAllocPhys=(pfnMmAllocPhys)p1; fn_MmFreePhys=(pfnMmFreePhys)p2; p_NtReadFile=p3;
             void *p_exh = 0;
             XexGetProcedureAddress(krnl, 403 /* XexExecutableModuleHandle */, &p_exh);
             p_XexExecutableModuleHandle = (HMODULE *)p_exh;
