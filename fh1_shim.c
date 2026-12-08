@@ -582,7 +582,7 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
 
     static const uint8_t rkey[16] = {0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91};
     uint8_t rk[176], tkey[16], iv[16] = {0};
-    volatile uint8_t *cert_kptr = (volatile uint8_t *)(0xA0000000u | cert_phys);
+    volatile uint8_t *cert_kptr = (volatile uint8_t *)(0x80000000u | cert_phys);
     for (int b = 0; b < 16; b++) tkey[b] = cert_kptr[b];
     fh1_aes128_init(rk, rkey);
     fh1_aes128_cbc_dec(rk, tkey, 16u);
@@ -604,7 +604,7 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
                 uint32_t step = (dlen - done < page_rem) ? (dlen - done) : page_rem;
                 uint32_t phys = fn_MmGetPhysicalAddress((void *)cur_va);
                 if (phys != 0u && phys < 0x20000000u && (phys & 0xFFFu) == 0u) {
-                    uint8_t *kptr = (uint8_t *)(0xA0000000u | phys);
+                    uint8_t *kptr = (uint8_t *)(0x80000000u | phys);
                     fh1_aes128_cbc_dec_iv(rk, kptr, step, iv);
                     for (uint32_t c = 0u; c < step; c += 32u) {
                         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %1" : : "r"(kptr + c), "r"(cur_va + c) : "memory");
