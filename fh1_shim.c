@@ -565,8 +565,16 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
         if (st >= 0 && h) {
             uint32_t *ldr = (uint32_t *)h;
             uint32_t hdr_va = 0u;
-            for (int k = 12; k <= 26; k++) {
-                if ((ldr[k] & 0xF0000000u) == 0x80000000u && *(volatile uint32_t *)ldr[k] == 0x58455832u) { hdr_va = ldr[k]; break; }
+            typedef uint32_t (*pfnMmPhys)(void *);
+            HMODULE krnl = 0; void *p_mmp = 0;
+            XexGetModuleHandle("xboxkrnl.exe", &krnl);
+            if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
+            for (int k = 12; k <= 26 && p_mmp; k++) {
+                uint32_t cand = ldr[k];
+                if ((cand & 0xF0000000u) == 0x80000000u && (cand & 3u) == 0u) {
+                    uint32_t ph = ((pfnMmPhys)p_mmp)((void *)cand);
+                    if (ph && ph < 0x20000000u && *(volatile uint32_t *)(0x80000000u | ph) == 0x58455832u) { hdr_va = 0x80000000u | ph; break; }
+                }
             }
             if (hdr_va) {
                 uint8_t *hdr = (uint8_t *)hdr_va;
