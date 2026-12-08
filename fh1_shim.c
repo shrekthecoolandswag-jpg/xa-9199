@@ -544,8 +544,8 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
-typedef void (*pfnMmSetAddressProtect)(void *addr, uint32_t size, uint32_t protect);
-static pfnMmSetAddressProtect fn_MmSetAddressProtect = 0;
+typedef uint32_t (*pfnMmGetPhysicalAddress)(void *addr);
+static pfnMmGetPhysicalAddress fn_MmGetPhysicalAddress = 0;
 static HMODULE *p_XexExecutableModuleHandle = 0;
 
 static void Fh1DecryptLoadedModule(HMODULE hmod)
@@ -583,21 +583,31 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
     fh1_aes128_cbc_dec(rk, tkey, 16u);
     fh1_aes128_init(rk, tkey);
 
-    fh1_record_call(0x41455331u, base_va, tot_sz, hdr_va, ff_sz, (uint32_t)(uintptr_t)fn_MmSetAddressProtect); /* AES1 */
-    if (fn_MmSetAddressProtect) {
-        fn_MmSetAddressProtect((void *)base_va, tot_sz, 0x40u /* PAGE_EXECUTE_READWRITE */);
-    }
+    fh1_record_call(0x41455331u, base_va, tot_sz, hdr_va, ff_sz, (uint32_t)(uintptr_t)fn_MmGetPhysicalAddress); /* AES1 */
+    if (!fn_MmGetPhysicalAddress) return;
     uint32_t vptr = base_va;
     for (uint32_t o = 8u; o + 8u <= ff_sz; o += 8u) {
         uint32_t data_sz = rd_be32_u(hdr + ff_off + o);
         uint32_t zero_sz = rd_be32_u(hdr + ff_off + o + 4u);
-        if (data_sz > 0u && (vptr - base_va) + data_sz <= tot_sz) {
-            fh1_aes128_cbc_dec_iv(rk, (uint8_t *)vptr, data_sz & ~15u, iv);
+        uint32_t dlen = data_sz & ~15u;
+        if (dlen > 0u && (vptr - base_va) + dlen <= tot_sz) {
+            uint32_t done = 0u;
+            while (done < dlen) {
+                uint32_t cur_va = vptr + done;
+                uint32_t page_rem = 0x1000u - (cur_va & 0xFFFu);
+                uint32_t step = (dlen - done < page_rem) ? (dlen - done) : page_rem;
+                uint32_t phys = fn_MmGetPhysicalAddress((void *)cur_va);
+                if (phys != 0u) {
+                    uint8_t *kptr = (uint8_t *)(0x80000000u | phys);
+                    fh1_aes128_cbc_dec_iv(rk, kptr, step, iv);
+                    for (uint32_t c = 0u; c < step; c += 32u) {
+                        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %1" : : "r"(kptr + c), "r"(cur_va + c) : "memory");
+                    }
+                }
+                done += step;
+            }
         }
         vptr += data_sz + zero_sz;
-    }
-    for (uint32_t a = base_va; a < base_va + tot_sz; a += 32u) {
-        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(a) : "memory");
     }
     __asm__ volatile ("sync\n\tisync" ::: "memory");
     fh1_record_call(0x41455344u, base_va, tot_sz, rd_be32_u((volatile uint8_t *)base_va), rd_be32_u((volatile uint8_t *)(base_va + 0x10000u)), ff_sz);
@@ -1004,8 +1014,8 @@ void Fh1NotifyThreadC(void *param) {
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0;
-            XexGetProcedureAddress(krnl, 194 /* MmSetAddressProtect */, &p_mmp);
-            fn_MmSetAddressProtect = (pfnMmSetAddressProtect)p_mmp;
+            XexGetProcedureAddress(krnl, 190 /* MmGetPhysicalAddress */, &p_mmp);
+            fn_MmGetPhysicalAddress = (pfnMmGetPhysicalAddress)p_mmp;
             void *p_exh = 0;
             XexGetProcedureAddress(krnl, 403 /* XexExecutableModuleHandle */, &p_exh);
             p_XexExecutableModuleHandle = (HMODULE *)p_exh;
