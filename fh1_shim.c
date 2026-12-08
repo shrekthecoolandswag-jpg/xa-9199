@@ -605,10 +605,10 @@ static void Fh1DecryptLoadedModule(HMODULE hmod, const char *xex_path)
     OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 }; IO_STATUS_BLOCK iosb = {0}; HANDLE fh = NULL;
     const uint32_t rargs[9] = { (uint32_t)&fh, 0x80100000u, (uint32_t)&oa, (uint32_t)&iosb, 0u, 0x80u, 1u, 1u, 0x60u };
     int64_t fpos = (int64_t)pe_off; uint32_t opos = 0u; int err = 0;
-    if ((int32_t)xa_kcall9((void *)NtCreateFile, rargs) >= 0 && fh) {
+    if ((int32_t)xa_kcall9((void *)rargs, (void *)NtCreateFile) >= 0 && fh) {
         while (bsz > 0u && bsz <= 0x40000u && opos < tot_sz) {
             const uint32_t rdargs[9] = { (uint32_t)fh, 0u, 0u, 0u, (uint32_t)&iosb, (uint32_t)bbuf, bsz, (uint32_t)&fpos, 0u };
-            if ((int32_t)xa_kcall9(p_NtReadFile, rdargs) < 0) { err = -10; break; }
+            if ((int32_t)xa_kcall9((void *)rdargs, p_NtReadFile) < 0) { err = -10; break; }
             fpos += (int64_t)bsz; fh1_aes128_cbc_dec_iv(rk, bbuf, bsz & ~15u, iv);
             uint32_t nblk = rd_be32_u(bbuf); const uint8_t *p = bbuf + 24u, *pe = bbuf + bsz;
             while (p + 2u <= pe && opos < tot_sz) {
