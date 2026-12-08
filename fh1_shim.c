@@ -438,7 +438,7 @@ NTSTATUS Fh1GetProcHook4D(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
-    if (st < 0 || !out_addr || !*out_addr) {
+    if ((st < 0 || !out_addr || !*out_addr) && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) {
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, (uint32_t)(uintptr_t)mod, (uint32_t)st, 0x4D5309C9u);
         if (out_addr) {
