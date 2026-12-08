@@ -710,7 +710,7 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t phys = 0, pool_base = 0;
                     if (p_mmalloc) {
                         typedef uint32_t (*fn_mm3_t)(uint32_t, uint32_t, uint32_t);
-                        phys = ((fn_mm3_t)p_mmalloc)(0u, 0x10000u, 0x04u);
+                        phys = ((fn_mm3_t)p_mmalloc)(2u, 0x1000u, 4u);
                     }
                     if (phys == 0u) {
                         void *p_mmex = 0;
