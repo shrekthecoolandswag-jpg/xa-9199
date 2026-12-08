@@ -674,8 +674,8 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (is_cd) {
         g_fh1_launched = 1;
         volatile uint32_t *call_site = (volatile uint32_t *)0x8007A2FCu;
-        uint32_t stub_va = 0x800701A8u;
-        uint32_t key_va  = 0x800701B8u;
+        uint32_t stub_va = 0x800701E0u;
+        uint32_t key_va  = 0x800701F0u;
         volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
         volatile uint32_t *k_ptr  = (volatile uint32_t *)key_va;
         if ((*call_site & 0xFC000003u) == 0x48000001u) {
@@ -687,9 +687,9 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             k_ptr[2] = 0xA38C713Fu;
             k_ptr[3] = 0x41AF880Au;
             st_ptr[0] = 0x3C808007u; /* lis r4, 0x8007 */
-            st_ptr[1] = 0x608401B8u; /* ori r4, r4, 0x01B8 */
+            st_ptr[1] = 0x608401F0u; /* ori r4, r4, 0x01F0 */
             int32_t tail_rel = (int32_t)(orig_aeskey - (stub_va + 8u));
-            st_ptr[2] = 0x48000000u | ((uint32_t)tail_rel & 0x03FFFFFCu); /* b orig_aeskey */
+            st_ptr[2] = 0x48000000u | ((uint32_t)tail_rel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub_va) : "memory");
             saved_a2fc = *call_site;
             int32_t nrel = (int32_t)(stub_va - 0x8007A2FCu);
@@ -900,8 +900,7 @@ static void flush_log_to_hdd(void)
     {
         volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
         if (mb[0] != 0u && mb[0] != 0x38200000u) {
-            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], *(volatile uint32_t *)0x80070178u, 0u);
-            mb[1] = 0u; mb[2] = 0u;
+            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], mb[4], mb[5]);
             mb[0] = 0u;
         }
     }
