@@ -39,7 +39,7 @@ extern uint32_t g_xam_stub_table[2500];
 #define ADDR_9199_XAM_UPDATE_DIALOG   0x818F8EE8
 
 /* Non-system user/title thread on hw thread 4 */
-#define XAM_THREAD_FLAGS (0x0u | (1u << 4) << 24)
+#define XAM_THREAD_FLAGS (0x2u | (1u << 4) << 24)
 
 /* Explicitly initialized globals so .bss size is strictly 0 */
 static struct detour d_getproc    = {0};
@@ -966,6 +966,7 @@ static volatile uint32_t g_fh1_tls_vals[64] = {0};
 uint32_t fh1_tls_alloc(void) {
     uint32_t idx = __sync_fetch_and_add(&g_fh1_tls_next, 1u);
     fh1_record_call(0x544C5341u, idx, (uint32_t)(uintptr_t)__builtin_return_address(0), 0u, 0u, 0u);
+    if (idx == 0u) flush_log_to_hdd();
     return (idx < 64u) ? idx : 0xFFFFFFFFu;
 }
 uint32_t fh1_tls_set(uint32_t idx, uint32_t val) {
