@@ -769,7 +769,7 @@ void Fh1NotifyThreadC(void *param) {
                     }
                     uint32_t eb_sites[2] = { 0x800769DCu, 0x80078D74u };
                     for (uint32_t k = 0; k < 2u; k++) {
-                        if (*(volatile uint32_t *)eb_sites[k] == 0x4182001Cu) {
+                        if (*(volatile uint32_t *)eb_sites[k] == 0x4082001Cu) {
                             *(volatile uint32_t *)eb_sites[k] = 0x4800001Cu;
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(eb_sites[k]) : "memory");
                         }
