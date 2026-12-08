@@ -499,21 +499,17 @@ __asm__(
 ".text\n"
 ".align 2\n"
 "fh1_asm_hv18_start:\n"
+"  lis 11, 0x5845\n"
+"  ori 11, 11, 0x5832\n"
 "  mr 10, 3\n"
-"  li 0, 0x18\n"
-"  sc\n"
-"  cmpwi 3, 0\n"
-"  bnelr\n"
 "  rlwinm 9, 10, 4, 28, 31\n"
 "  cmplwi 6, 9, 8\n"
 "  beq 6, 1f\n"
 "  cmplwi 6, 9, 10\n"
-"  bnelr 6\n"
-"1: lis 11, 0x5845\n"
-"  ori 11, 11, 0x5832\n"
-"  lwz 12, 0(10)\n"
+"  bne 6, 3f\n"
+"1: lwz 12, 0(10)\n"
 "  cmpw 12, 11\n"
-"  bnelr\n"
+"  bne 3f\n"
 "  li 9, 64\n"
 "  mtctr 9\n"
 "  lis 11, 0x203C\n"
@@ -527,7 +523,7 @@ __asm__(
 "4: addi 10, 10, 4\n"
 "  bdnz 2b\n"
 "  sync\n"
-"  blr\n"
+"3: b .\n"
 "fh1_asm_hv18_end:\n"
 
 "fh1_asm_hv17_start:\n"
@@ -680,7 +676,7 @@ void Fh1NotifyThreadC(void *param) {
             bb[4] = 0x90CC01A4u; /* stw r6, 0x01A4(r12) (Param3) */
             bb[5] = 0x7D6802A6u; /* mflr r11 */
             bb[6] = 0x916C01A8u; /* stw r11, 0x01A8(r12) (LR) */
-            bb[7] = 0x38600001u; /* li r3, 1 (HalRebootRoutine) */
+            bb[7] = 0x38600003u; /* li r3, 1 (HalRebootRoutine) */
             int32_t rel = (int32_t)((uint32_t)(uintptr_t)p_rtf - 0x80070198u + 4u);
             bb[8] = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu); /* b HalReturnToFirmware */
             *(volatile uint32_t *)0x80070030u = 0x48000148u; /* b 0x80070178 */
@@ -802,6 +798,13 @@ void Fh1NotifyThreadC(void *param) {
                         }
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
+                    }
+                    uint32_t eb_sites[2] = { 0x800769DCu, 0x80078D74u };
+                    for (uint32_t k = 0; k < 2u; k++) {
+                        if (*(volatile uint32_t *)eb_sites[k] == 0x4082001Cu) {
+                            *(volatile uint32_t *)eb_sites[k] = 0x4800001Cu;
+                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(eb_sites[k]) : "memory");
+                        }
                     }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
