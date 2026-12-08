@@ -434,7 +434,6 @@ static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const
 }
 
 static void flush_log_to_hdd(void);
-static struct detour d_getproc = {0};
 NTSTATUS Fh1GetProcHook(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
