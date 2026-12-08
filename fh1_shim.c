@@ -746,7 +746,8 @@ static void flush_log_to_hdd(void)
     }
 }
 
-static void Fh1SysFlushThreadC(void *param) {
+extern void Fh1SysFlushThread(void *param);
+void Fh1SysFlushThreadC(void *param) {
     (void)param;
     int64_t wait = -10000000LL;
     uint32_t last_cnt = 0;
@@ -963,7 +964,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, 255 /* PsCreateSystemThread */, &p_ps);
         if (p_ps) {
             HANDLE sh = NULL;
-            ((pfnPsCreateSystemThread)p_ps)(&sh, 0x1FFFFFu, NULL, NULL, NULL, Fh1SysFlushThreadC, NULL);
+            ((pfnPsCreateSystemThread)p_ps)(&sh, 0x1FFFFFu, NULL, NULL, NULL, Fh1SysFlushThread, NULL);
         }
     }
     g_dash_ready = 1;

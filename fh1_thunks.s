@@ -23,6 +23,7 @@
 
     NV64_THUNK DllMain, DllMainC
     NV64_THUNK Fh1NotifyThread, Fh1NotifyThreadC
+    NV64_THUNK Fh1SysFlushThread, Fh1SysFlushThreadC
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
     NV64_THUNK Fh1XexpGetProcHook, Fh1XexpGetProcHookC
     NV64_THUNK Fh1HvResolveHook, Fh1HvResolveHookC
