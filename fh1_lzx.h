@@ -8,7 +8,7 @@ typedef struct {
     uint16_t mt[(1<<12)+1312]; uint8_t ml[720];
     uint16_t lt[(1<<12)+500]; uint8_t ll[314];
     uint16_t at[(1<<7)+16]; uint8_t al[72];
-} fh1_fh1_lzx_t;
+} fh1_lzx_t;
 
 typedef struct { const uint8_t *p, *e; uint32_t bb; int bl; } bs_t;
 
@@ -57,7 +57,7 @@ static uint16_t rsym(bs_t *b, const uint16_t *t, const uint8_t *l, uint32_t tb, 
     b->bb <<= l[i]; b->bl -= l[i]; return i;
 }
 
-static int rlens(fh1_fh1_lzx_t *st, bs_t *b, uint8_t *ls, uint32_t a, uint32_t z) {
+static int rlens(fh1_lzx_t *st, bs_t *b, uint8_t *ls, uint32_t a, uint32_t z) {
     for (uint32_t x = 0; x < 20; x++) st->pl[x] = (uint8_t)rbits(b, 4);
     if (mktbl(20, 6, st->pl, st->pt)) return 1;
     for (uint32_t x = a; x < z; ) {
@@ -72,13 +72,13 @@ static int rlens(fh1_fh1_lzx_t *st, bs_t *b, uint8_t *ls, uint32_t a, uint32_t z
     return 0;
 }
 
-static void fh1_fh1_lzx_init(fh1_fh1_lzx_t *st, uint8_t *w, uint32_t wsz) {
+static void fh1_lzx_init(fh1_lzx_t *st, uint8_t *w, uint32_t wsz) {
     __builtin_memset(st, 0, sizeof(*st)); st->win = w; st->wsz = wsz;
     uint32_t ps = (wsz >= 0x200000u) ? 50 : (wsz >= 0x100000u) ? 42 : (wsz >= 0x80000u) ? 38 : (wsz >= 0x40000u) ? 36 : (wsz >= 0x20000u) ? 34 : 32;
     st->mel = 256 + (ps << 3); st->R0 = st->R1 = st->R2 = 1;
 }
 
-static int fh1_fh1_lzx_dec(fh1_fh1_lzx_t *st, const uint8_t *in, uint32_t ilen, uint8_t *out, uint32_t olen) {
+static int fh1_lzx_dec(fh1_lzx_t *st, const uint8_t *in, uint32_t ilen, uint8_t *out, uint32_t olen) {
     bs_t b = { in, in + ilen, 0, 0 };
     if (!st->hread) { if (rbits(&b, 1)) { rbits(&b, 16); rbits(&b, 16); } st->hread = 1; }
     uint32_t togo = olen, wp = st->wpos;
