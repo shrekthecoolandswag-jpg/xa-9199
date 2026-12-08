@@ -571,8 +571,9 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
         if (hid == 0x000003FFu) { ff_off = val; break; }
     }
     uint32_t enc_dbg = ff_off ? rd_be32_u(hdr + ff_off + 4u) : 0u;
-    fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_off, ff_off, enc_dbg, 0u); /* AES2 */
-    if (!ff_off || cert_off < 0x40u || cert_off > 0x100000u) return;
+    uint32_t cert_phys = (fn_MmGetPhysicalAddress && cert_off < 0x100000u) ? fn_MmGetPhysicalAddress((void *)(hdr_va + cert_off + 0x150u)) : 0u;
+    fh1_record_call(0x41455332u, rd_be32_u(hdr), cert_off, ff_off, enc_dbg, cert_phys); /* AES2 */
+    if (!ff_off || cert_off < 0x40u || cert_off > 0x100000u || cert_phys == 0u) return;
 
     uint32_t ff_sz    = rd_be32_u(hdr + ff_off);
     uint16_t enc_type = ((uint16_t)hdr[ff_off + 4u] << 8) | (uint16_t)hdr[ff_off + 5u];
@@ -580,7 +581,8 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
 
     static const uint8_t rkey[16] = {0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91};
     uint8_t rk[176], tkey[16], iv[16] = {0};
-    for (int b = 0; b < 16; b++) tkey[b] = hdr[cert_off + 0x150u + b];
+    volatile uint8_t *cert_kptr = (volatile uint8_t *)(0xA0000000u | cert_phys);
+    for (int b = 0; b < 16; b++) tkey[b] = cert_kptr[b];
     fh1_aes128_init(rk, rkey);
     fh1_aes128_cbc_dec(rk, tkey, 16u);
     fh1_aes128_init(rk, tkey);
