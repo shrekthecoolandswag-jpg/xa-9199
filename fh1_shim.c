@@ -544,140 +544,59 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
-NTSTATUS Fh1CaptureXexKeyC(uint32_t xex_hdr)
+static void Fh1DecryptLoadedModule(HMODULE hmod)
 {
-    if (xex_hdr >= 0x80000000u) {
-        volatile uint8_t *hdr = (volatile uint8_t *)xex_hdr;
-        if (rd_be32_u(hdr) == 0x58455832u) {
-            uint32_t cert_off = rd_be32_u(hdr + 0x10);
-            uint32_t is_post9199 = 0u;
-            for (uint32_t woff = 0x18u; woff < 0x400u && woff < cert_off; woff += 4u) {
-                uint32_t v = rd_be32_u(hdr + woff);
-                if ((v & 0xFF000000u) == 0x20000000u && v > 0x2023EF00u) { is_post9199 = 1u; break; }
-            }
-            if (is_post9199 && cert_off >= 0x40u && cert_off < 0x10000u) {
-                for (int b = 0; b < 16; b++) g_last_enc_tkey[b] = hdr[cert_off + 0x150u + b];
-                g_has_tkey = 1u;
-            } else {
-                g_has_tkey = 0u;
-            }
+    if (!hmod || (uintptr_t)hmod < 0x80000000u) return;
+    volatile uint8_t *ldr = (volatile uint8_t *)hmod;
+    uint32_t base_va = rd_be32_u(ldr + 0x18u);
+    uint32_t tot_sz  = rd_be32_u(ldr + 0x20u);
+    if (base_va < 0x82000000u || base_va >= 0x90000000u || tot_sz < 0x1000u || tot_sz > 0x04000000u) return;
+
+    volatile uint8_t *hdr = 0;
+    for (uint32_t off = 0x40u; off <= 0x74u; off += 4u) {
+        uint32_t cand = rd_be32_u(ldr + off);
+        if (cand >= 0x80000000u && rd_be32_u((volatile uint8_t *)cand) == 0x58455832u) {
+            hdr = (volatile uint8_t *)cand;
+            break;
         }
     }
-    return 0;
-}
+    if (!hdr) return;
 
-void Fh1DecryptMappedSegC(uint32_t seg_desc)
-{
-    if (!g_has_tkey || seg_desc < 0x80000000u) return;
-    uint32_t base_va = *(volatile uint32_t *)(seg_desc + 0x10u);
-    uint32_t tot_sz  = *(volatile uint32_t *)(seg_desc + 0x14u);
-    uint16_t ff_sz   = *(volatile uint16_t *)(seg_desc + 0x2Cu);
-    uint32_t ff_ptr  = *(volatile uint32_t *)(seg_desc + 0x30u);
-    uint32_t flags   = *(volatile uint32_t *)(seg_desc + 0x34u);
-    if ((flags & 0x00000400u) != 0u && base_va >= 0x82000000u && ff_ptr >= 0x80000000u && ff_sz >= 16u) {
-        static const uint8_t rkey[16] = {0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91};
-        uint8_t rk[176], tkey[16], iv[16] = {0};
-        for (int b = 0; b < 16; b++) tkey[b] = g_last_enc_tkey[b];
-        fh1_aes128_init(rk, rkey);
-        fh1_aes128_cbc_dec(rk, tkey, 16u);
-        fh1_aes128_init(rk, tkey);
-
-        volatile uint8_t *ff = (volatile uint8_t *)ff_ptr;
-        uint32_t vptr = base_va;
-        for (uint32_t o = 8u; o + 8u <= (uint32_t)ff_sz; o += 8u) {
-            uint32_t data_sz = rd_be32_u(ff + o);
-            uint32_t zero_sz = rd_be32_u(ff + o + 4u);
-            if (data_sz > 0u && (vptr - base_va) + data_sz <= tot_sz) {
-                fh1_aes128_cbc_dec_iv(rk, (uint8_t *)vptr, data_sz & ~15u, iv);
-            }
-            vptr += data_sz + zero_sz;
-        }
-        for (uint32_t a = base_va; a < base_va + tot_sz; a += 32u) {
-            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(a) : "memory");
-        }
-        __asm__ volatile ("sync\n\tisync" ::: "memory");
-        g_has_tkey = 0u;
-        fh1_record_call(0x41455344u, base_va, tot_sz, *(volatile uint32_t *)base_va, *(volatile uint32_t *)(base_va + 0x10000u), flags);
+    uint32_t cert_off = rd_be32_u(hdr + 0x10u);
+    uint32_t hdr_cnt  = rd_be32_u(hdr + 0x14u);
+    uint32_t ff_off   = 0u;
+    for (uint32_t i = 0; i < hdr_cnt && i < 64u; i++) {
+        uint32_t hid = rd_be32_u(hdr + 0x18u + i * 8u);
+        uint32_t val = rd_be32_u(hdr + 0x1Cu + i * 8u);
+        if (hid == 0x000003FFu) { ff_off = val; break; }
     }
-}
+    if (!ff_off || cert_off < 0x40u || cert_off > 0x10000u) return;
 
-__attribute__((naked)) NTSTATUS Fh1CaptureXexKeyAsm(uint32_t xex_hdr)
-{
-    __asm__ volatile (
-        "mflr 0\n\t"
-        "stw 0, -4(1)\n\t"
-        "stwu 1, -0x80(1)\n\t"
-        "stw 3, 0x50(1)\n\t"
-        "stw 4, 0x54(1)\n\t"
-        "stw 5, 0x58(1)\n\t"
-        "stw 6, 0x5C(1)\n\t"
-        "stw 7, 0x60(1)\n\t"
-        "stw 8, 0x64(1)\n\t"
-        "stw 9, 0x68(1)\n\t"
-        "stw 10, 0x6C(1)\n\t"
-        "mfcr 11\n\t"
-        "stw 11, 0x70(1)\n\t"
-        "bl Fh1CaptureXexKeyC\n\t"
-        "lwz 11, 0x70(1)\n\t"
-        "mtcr 11\n\t"
-        "lwz 3, 0x50(1)\n\t"
-        "lwz 4, 0x54(1)\n\t"
-        "lwz 5, 0x58(1)\n\t"
-        "lwz 6, 0x5C(1)\n\t"
-        "lwz 7, 0x60(1)\n\t"
-        "lwz 8, 0x64(1)\n\t"
-        "lwz 9, 0x68(1)\n\t"
-        "lwz 10, 0x6C(1)\n\t"
-        "addi 1, 1, 0x80\n\t"
-        "lwz 0, -4(1)\n\t"
-        "mtlr 0\n\t"
-        "lis 11, 0x8007\n\t"
-        "ori 11, 11, 0x6248\n\t"
-        "mtctr 11\n\t"
-        "bctr\n\t"
-    );
-}
+    uint32_t ff_sz    = rd_be32_u(hdr + ff_off);
+    uint16_t enc_type = ((uint16_t)hdr[ff_off + 4u] << 8) | (uint16_t)hdr[ff_off + 5u];
+    if (enc_type != 1u || ff_sz < 16u) return;
 
-__attribute__((naked)) NTSTATUS Fh1DecryptMappedSegAsm(uint32_t seg_desc)
-{
-    __asm__ volatile (
-        "mflr 0\n\t"
-        "stw 0, -4(1)\n\t"
-        "stwu 1, -0x80(1)\n\t"
-        "stw 3, 0x50(1)\n\t"
-        "stw 4, 0x54(1)\n\t"
-        "stw 5, 0x58(1)\n\t"
-        "stw 6, 0x5C(1)\n\t"
-        "stw 7, 0x60(1)\n\t"
-        "stw 8, 0x64(1)\n\t"
-        "stw 9, 0x68(1)\n\t"
-        "stw 10, 0x6C(1)\n\t"
-        "mfcr 11\n\t"
-        "stw 11, 0x70(1)\n\t"
-        "lis 11, 0x8007\n\t"
-        "ori 11, 11, 0x6298\n\t"
-        "mtctr 11\n\t"
-        "bctrl\n\t"
-        "stw 3, 0x74(1)\n\t"
-        "cmpwi 3, 0\n\t"
-        "blt 1f\n\t"
-        "lwz 3, 0x50(1)\n\t"
-        "bl Fh1DecryptMappedSegC\n\t"
-        "1: lwz 3, 0x74(1)\n\t"
-        "lwz 11, 0x70(1)\n\t"
-        "mtcr 11\n\t"
-        "lwz 4, 0x54(1)\n\t"
-        "lwz 5, 0x58(1)\n\t"
-        "lwz 6, 0x5C(1)\n\t"
-        "lwz 7, 0x60(1)\n\t"
-        "lwz 8, 0x64(1)\n\t"
-        "lwz 9, 0x68(1)\n\t"
-        "lwz 10, 0x6C(1)\n\t"
-        "addi 1, 1, 0x80\n\t"
-        "lwz 0, -4(1)\n\t"
-        "mtlr 0\n\t"
-        "blr\n\t"
-    );
+    static const uint8_t rkey[16] = {0x20,0xB1,0x85,0xA5,0x9D,0x28,0xFD,0xC3,0x40,0x58,0x3F,0xBB,0x08,0x96,0xBF,0x91};
+    uint8_t rk[176], tkey[16], iv[16] = {0};
+    for (int b = 0; b < 16; b++) tkey[b] = hdr[cert_off + 0x150u + b];
+    fh1_aes128_init(rk, rkey);
+    fh1_aes128_cbc_dec(rk, tkey, 16u);
+    fh1_aes128_init(rk, tkey);
+
+    uint32_t vptr = base_va;
+    for (uint32_t o = 8u; o + 8u <= ff_sz; o += 8u) {
+        uint32_t data_sz = rd_be32_u(hdr + ff_off + o);
+        uint32_t zero_sz = rd_be32_u(hdr + ff_off + o + 4u);
+        if (data_sz > 0u && (vptr - base_va) + data_sz <= tot_sz) {
+            fh1_aes128_cbc_dec_iv(rk, (uint8_t *)vptr, data_sz & ~15u, iv);
+        }
+        vptr += data_sz + zero_sz;
+    }
+    for (uint32_t a = base_va; a < base_va + tot_sz; a += 32u) {
+        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(a) : "memory");
+    }
+    __asm__ volatile ("sync\n\tisync" ::: "memory");
+    fh1_record_call(0x41455344u, base_va, tot_sz, rd_be32_u((volatile uint8_t *)base_va), rd_be32_u((volatile uint8_t *)(base_va + 0x10000u)), ff_sz);
 }
 
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
@@ -686,6 +605,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
+        if (st >= 0 && mod && *mod) Fh1DecryptLoadedModule(*mod);
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
         for (uint32_t i = 0; i < n; i++) {
@@ -1074,16 +994,6 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
-            if (*(volatile uint32_t *)0x80078D9Cu == 0x4BFFD4ADu) {
-                int32_t r1 = (int32_t)((uint32_t)(uintptr_t)Fh1CaptureXexKeyAsm - 0x80078D9Cu);
-                *(volatile uint32_t *)0x80078D9Cu = 0x48000001u | ((uint32_t)r1 & 0x03FFFFFCu);
-                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(0x80078D9Cu) : "memory");
-            }
-            if (*(volatile uint32_t *)0x8007791Cu == 0x4BFFE97Du) {
-                int32_t r2 = (int32_t)((uint32_t)(uintptr_t)Fh1DecryptMappedSegAsm - 0x8007791Cu);
-                *(volatile uint32_t *)0x8007791Cu = 0x48000001u | ((uint32_t)r2 & 0x03FFFFFCu);
-                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(0x8007791Cu) : "memory");
-            }
         }
     }
 
