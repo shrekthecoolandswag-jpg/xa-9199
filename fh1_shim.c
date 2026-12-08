@@ -684,13 +684,6 @@ void Fh1NotifyThreadC(void *param) {
             int32_t rel = (int32_t)((uint32_t)(uintptr_t)p_rtf - 0x80070198u + 4u);
             bb[8] = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu); /* b HalReturnToFirmware */
             *(volatile uint32_t *)0x80070030u = 0x48000148u; /* b 0x80070178 */
-            void *p_etp = 0;
-            XexGetProcedureAddress(krnl, 26 /* ExTerminateTitleProcess */, &p_etp);
-            if (p_etp) {
-                int32_t erel = (int32_t)(0x80070178u - (uint32_t)(uintptr_t)p_etp);
-                *(volatile uint32_t *)p_etp = 0x48000000u | ((uint32_t)erel & 0x03FFFFFCu);
-                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(p_etp) : "memory");
-            }
             for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80070030u + off) : "memory");
             __asm__ volatile ("sync\n\tisync" ::: "memory");
         }
