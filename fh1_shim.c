@@ -551,9 +551,16 @@ NTSTATUS Fh1CaptureXexKey(uint32_t xex_hdr)
         volatile uint8_t *hdr = (volatile uint8_t *)xex_hdr;
         if (rd_be32_u(hdr) == 0x58455832u) { /* "XEX2" */
             uint32_t cert_off = rd_be32_u(hdr + 0x10);
-            if (cert_off >= 0x40u && cert_off < 0x10000u) {
+            uint32_t is_post9199 = 0u;
+            for (uint32_t woff = 0x18u; woff < 0x400u && woff < cert_off; woff += 4u) {
+                uint32_t v = rd_be32_u(hdr + woff);
+                if ((v & 0xFF000000u) == 0x20000000u && v > 0x2023EF00u) { is_post9199 = 1u; break; }
+            }
+            if (is_post9199 && cert_off >= 0x40u && cert_off < 0x10000u) {
                 for (int b = 0; b < 16; b++) g_last_enc_tkey[b] = hdr[cert_off + 0x150u + b];
                 g_has_tkey = 1u;
+            } else {
+                g_has_tkey = 0u;
             }
         }
     }
@@ -592,6 +599,7 @@ NTSTATUS Fh1DecryptMappedSeg(uint32_t seg_desc)
                 __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(a) : "memory");
             }
             __asm__ volatile ("sync\n\tisync" ::: "memory");
+            g_has_tkey = 0u;
             fh1_record_call(0x41455344u, base_va, tot_sz, *(volatile uint32_t *)base_va, *(volatile uint32_t *)(base_va + 0x10000u), flags);
         }
     }
