@@ -539,50 +539,27 @@ void Fh1CrashFlushC(void) {
     flush_log_to_hdd();
 }
 
-typedef void (*pfnStackAttach)(void *proc, uint8_t *apc_state);
-typedef void (*pfnStackDetach)(uint8_t *apc_state);
 typedef void (*pfnAesKey)(void *state, const uint8_t *key);
 typedef void (*pfnAesCbc)(const void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt);
 
-static void fh1_decrypt_pal_image_in_ram(void) {
-    HMODULE krnl = 0;
-    void *p_att = 0, *p_det = 0, *p_akey = 0, *p_acbc = 0;
-    XexGetModuleHandle("xboxkrnl.exe", &krnl);
-    if (!krnl || !g_pfn_mmp) return;
-    XexGetProcedureAddress(krnl, 107, &p_att);
-    XexGetProcedureAddress(krnl, 108, &p_det);
-    XexGetProcedureAddress(krnl, 354, &p_akey);
-    XexGetProcedureAddress(krnl, 356, &p_acbc);
-    if (!p_att || !p_det || !p_akey || !p_acbc) return;
+static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
 
-    typedef void *(*pfnCurProc)(void);
-    void *p_cur = 0;
-    XexGetProcedureAddress(krnl, 103, &p_cur);
-    uint8_t *cur = p_cur ? (uint8_t *)((pfnCurProc)p_cur)() : 0;
-    void *target_proc = 0;
-    uint8_t apc[64] = {0};
-    if (cur) {
-        for (int delta = -0x400; delta <= 0x400; delta += 0x10) {
-            uint8_t *cand = cur + delta;
-            uint32_t cph = g_pfn_mmp(cand);
-            if (cph && cph < 0x20000000u && cand[0] == 3u && cand[1] >= 0x20u && cand[1] <= 0x80u) {
-                ((pfnStackAttach)p_att)(cand, apc);
-                uint32_t test_ph = g_pfn_mmp((void *)0x82000000u);
-                if (test_ph && test_ph < 0x20000000u) {
-                    target_proc = cand;
-                    break;
-                }
-                ((pfnStackDetach)p_det)(apc);
-            }
-        }
-    }
-    if (!target_proc) {
-        fh1_record_call(0x44454352u, 2u, (uint32_t)(uintptr_t)cur, 0u, 0u, 0u);
+    HMODULE krnl = 0;
+    void *p_akey = 0, *p_acbc = 0;
+    XexGetModuleHandle("xboxkrnl.exe", &krnl);
+    if (!krnl || !g_pfn_mmp) {
+        fh1_record_call(0x44454352u, 3u, start_routine, 0u, 0u, 0u);
         return;
     }
+    XexGetProcedureAddress(krnl, 354, &p_akey);
+    XexGetProcedureAddress(krnl, 356, &p_acbc);
+    if (!p_akey || !p_acbc) return;
 
     uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
-    uint32_t before_w = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)(0x80000000u | ph0) : 0u;
+    uint32_t before_w = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)0x82000000u : 0u;
     uint32_t after_w = before_w, ep_w = 0u;
 
     if (ph0 && ph0 < 0x20000000u && before_w != 0x4D5A9000u) {
@@ -611,9 +588,19 @@ static void fh1_decrypt_pal_image_in_ram(void) {
         after_w = *(volatile uint32_t *)0x82000000u;
         ep_w = *(volatile uint32_t *)0x82A6FBC0u;
     }
+    fh1_record_call(0x44454352u, ph0, before_w, after_w, ep_w, start_routine);
+    flush_log_to_hdd();
+}
 
-    ((pfnStackDetach)p_det)(apc);
-    fh1_record_call(0x44454352u, ph0, before_w, after_w, ep_w, 0u);
+static struct detour d_thread = {0};
+extern NTSTATUS Fh1ThreadHook(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2);
+NTSTATUS Fh1ThreadHookC(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2) {
+    uint32_t sr = (uint32_t)(uintptr_t)r8;
+    if (g_fh1_launched && sr >= 0x82000000u && sr < 0x84000000u) {
+        fh1_decrypt_pal_image_direct(sr);
+    }
+    typedef NTSTATUS (*fn_thr_t)(void *, uint32_t, uint32_t, uint32_t, void *, void *, void *, uint32_t, uint32_t, void *);
+    return ((fn_thr_t)d_thread.trampoline)(r3, r4, r5, r6, r7, r8, r9, r10, s1, s2);
 }
 
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
@@ -624,7 +611,6 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, 0u, 0u);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
-        if (st >= 0) fh1_decrypt_pal_image_in_ram();
         uint32_t ep_va = 0u, ep_op = 0u;
         if (g_pfn_mmp) {
             uint32_t pe_ph = g_pfn_mmp((void *)0x82000000u);
@@ -1059,6 +1045,7 @@ void Fh1NotifyThreadC(void *param) {
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp;
+            void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
         }
     }
 
