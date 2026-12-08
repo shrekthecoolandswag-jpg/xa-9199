@@ -161,6 +161,44 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
+static uint32_t g_hv1b_addr = 0;
+extern uint32_t Fh1Hv1BHook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
+uint32_t Fh1Hv1BHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
+    typedef uint32_t (*fn_hv_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t res = ((fn_hv_t)g_hv1b_addr)(r3, r4, r5, r6);
+    if (res != 0u) {
+        if (r3 >= 0x80000000u && r4 >= 0x1000u && (r3 & 0xFu) == 0u && *(volatile uint32_t *)r3 == 0x6C22B760u) {
+            typedef void (*pfnAesKey)(void *, const uint8_t *);
+            typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
+            HMODULE krnl = 0; void *p_akey = 0, *p_acbc = 0;
+            XexGetModuleHandle("xboxkrnl.exe", &krnl);
+            if (krnl) {
+                XexGetProcedureAddress(krnl, 354, &p_akey);
+                XexGetProcedureAddress(krnl, 356, &p_acbc);
+            }
+            if (p_akey && p_acbc) {
+                static const uint8_t tkey[16] = {
+                    0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
+                    0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+                };
+                uint8_t ksched[512] = {0};
+                uint8_t iv[16] = {0};
+                uint8_t *p = (uint8_t *)r3;
+                uint32_t len = r4 & ~0xFu;
+                ((pfnAesKey)p_akey)(ksched, tkey);
+                ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
+                for (uint32_t off = 0; off < len; off += 128u) {
+                    __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
+                }
+                __asm__ volatile ("sync\n\tisync" ::: "memory");
+                fh1_record_call(0x44454352u, r3, r4, *(volatile uint32_t *)r3, res, 0u);
+            }
+        }
+        return 0u;
+    }
+    return res;
+}
+
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
@@ -1071,6 +1109,22 @@ void Fh1NotifyThreadC(void *param) {
                             *(volatile uint32_t *)eb_sites[k] = 0x4800001Cu;
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(eb_sites[k]) : "memory");
                         }
+                    }
+                    static struct detour d_hv1b = {0};
+                    volatile uint32_t *hv19 = (volatile uint32_t *)(va + 0x20u);
+                    volatile uint32_t *hv1b = (volatile uint32_t *)(va + 0x40u);
+                    volatile uint32_t *hv1c = (volatile uint32_t *)(va + 0x50u);
+                    if (hv19[0] == 0x38000019u && hv19[1] == 0x44000002u) {
+                        hv19[0] = 0x38600000u; hv19[1] = 0x4E800020u;
+                        __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(hv19) : "memory");
+                    }
+                    if (hv1b[0] == 0x3800001Bu && hv1b[1] == 0x44000002u) {
+                        detour_install(&d_hv1b, "HvxImageDecrypt", (void *)hv1b, (const void *)Fh1Hv1BHook);
+                        g_hv1b_addr = (uint32_t)(uintptr_t)d_hv1b.trampoline;
+                    }
+                    if (hv1c[0] == 0x3800001Cu && hv1c[1] == 0x44000002u) {
+                        hv1c[0] = 0x38600000u; hv1c[1] = 0x4E800020u;
+                        __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(hv1c) : "memory");
                     }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
