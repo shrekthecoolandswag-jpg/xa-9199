@@ -16,16 +16,46 @@ xam_stub_2181:
     mr 3, 11
     blr
 
+.macro CALL_TLS_FN target
+    mflr 0
+    stwu 1, -176(1)
+    stw 0, 168(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    bl \target
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    lwz 0, 168(1)
+    mtlr 0
+    addi 1, 1, 176
+    blr
+.endm
+
+krnl_tls_799: CALL_TLS_FN fh1_tls_alloc
+krnl_tls_803: CALL_TLS_FN fh1_tls_set
+krnl_tls_804: CALL_TLS_FN fh1_tls_get
+
 .macro LOG_STUB mod_hi, mod_lo, ord, ret_mode
     mflr 12
-    stwu 1, -64(1)
-    stw 12, 56(1)
+    mfcr 0
+    stwu 1, -128(1)
+    stw 12, 120(1)
+    stw 0, 116(1)
+    mfctr 0
+    stw 0, 112(1)
+    mfxer 0
+    stw 0, 108(1)
     stw 3, 32(1)
     stw 4, 36(1)
     stw 5, 40(1)
     stw 6, 44(1)
     stw 7, 48(1)
     stw 8, 52(1)
+    stw 9, 56(1)
+    stw 10, 60(1)
+    stw 11, 64(1)
     mr 8, 5
     mr 7, 4
     mr 6, 3
@@ -40,9 +70,18 @@ xam_stub_2181:
     lwz 6, 44(1)
     lwz 7, 48(1)
     lwz 8, 52(1)
-    lwz 12, 56(1)
+    lwz 9, 56(1)
+    lwz 10, 60(1)
+    lwz 11, 64(1)
+    lwz 0, 108(1)
+    mtxer 0
+    lwz 0, 112(1)
+    mtctr 0
+    lwz 0, 116(1)
+    mtcr 0
+    lwz 12, 120(1)
     mtlr 12
-    addi 1, 1, 64
+    addi 1, 1, 128
     .if \ret_mode == 1
     lis 3, -32761
     ori 3, 3, 1167
@@ -849,12 +888,9 @@ kstub_795: LOG_STUB 0x4B53, 0x5442, 795, 0
 kstub_796: LOG_STUB 0x4B53, 0x5442, 796, 0
 kstub_797: LOG_STUB 0x4B53, 0x5442, 797, 0
 kstub_798: LOG_STUB 0x4B53, 0x5442, 798, 0
-kstub_799: LOG_STUB 0x4B53, 0x5442, 799, 0
 kstub_800: LOG_STUB 0x4B53, 0x5442, 800, 0
 kstub_801: LOG_STUB 0x4B53, 0x5442, 801, 0
 kstub_802: LOG_STUB 0x4B53, 0x5442, 802, 0
-kstub_803: LOG_STUB 0x4B53, 0x5442, 803, 0
-kstub_804: LOG_STUB 0x4B53, 0x5442, 804, 0
 kstub_805: LOG_STUB 0x4B53, 0x5442, 805, 0
 kstub_806: LOG_STUB 0x4B53, 0x5442, 806, 0
 kstub_807: LOG_STUB 0x4B53, 0x5442, 807, 0
@@ -4552,12 +4588,12 @@ g_krnl_stub_table:
     .long kstub_796
     .long kstub_797
     .long kstub_798
-    .long kstub_799
+    .long krnl_tls_799
     .long kstub_800
     .long kstub_801
     .long kstub_802
-    .long kstub_803
-    .long kstub_804
+    .long krnl_tls_803
+    .long krnl_tls_804
     .long kstub_805
     .long kstub_806
     .long kstub_807

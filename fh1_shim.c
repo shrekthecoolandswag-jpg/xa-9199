@@ -961,6 +961,21 @@ void Fh1NotifyThreadC(void *param) {
 }
 
 
+static volatile uint32_t g_fh1_tls_next = 0u;
+static volatile uint32_t g_fh1_tls_vals[64] = {0};
+uint32_t fh1_tls_alloc(void) {
+    uint32_t idx = __sync_fetch_and_add(&g_fh1_tls_next, 1u);
+    fh1_record_call(0x544C5341u, idx, (uint32_t)(uintptr_t)__builtin_return_address(0), 0u, 0u, 0u);
+    return (idx < 64u) ? idx : 0xFFFFFFFFu;
+}
+uint32_t fh1_tls_set(uint32_t idx, uint32_t val) {
+    if (idx < 64u) { g_fh1_tls_vals[idx] = val; return 1u; }
+    return 0u;
+}
+uint32_t fh1_tls_get(uint32_t idx) {
+    return (idx < 64u) ? g_fh1_tls_vals[idx] : 0u;
+}
+
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
     if (reason == 1) {
