@@ -746,6 +746,19 @@ static void flush_log_to_hdd(void)
     }
 }
 
+static void Fh1SysFlushThreadC(void *param) {
+    (void)param;
+    int64_t wait = -10000000LL;
+    uint32_t last_cnt = 0;
+    for (;;) {
+        KeDelayExecutionThread(0, 0, &wait);
+        if (g_fh1_launched && g_fh1_log.count != last_cnt) {
+            last_cnt = g_fh1_log.count;
+            flush_log_to_hdd();
+        }
+    }
+}
+
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
@@ -944,6 +957,15 @@ void Fh1NotifyThreadC(void *param) {
         }
     }
 
+    if (krnl) {
+        typedef NTSTATUS (*pfnPsCreateSystemThread)(HANDLE *, uint32_t, void *, HANDLE, void *, void (*)(void *), void *);
+        void *p_ps = 0;
+        XexGetProcedureAddress(krnl, 255 /* PsCreateSystemThread */, &p_ps);
+        if (p_ps) {
+            HANDLE sh = NULL;
+            ((pfnPsCreateSystemThread)p_ps)(&sh, 0x1FFFFFu, NULL, NULL, NULL, Fh1SysFlushThreadC, NULL);
+        }
+    }
     g_dash_ready = 1;
     /* no red ring lock */
 
@@ -966,7 +988,6 @@ static volatile uint32_t g_fh1_tls_vals[64] = {0};
 uint32_t fh1_tls_alloc(void) {
     uint32_t idx = __sync_fetch_and_add(&g_fh1_tls_next, 1u);
     fh1_record_call(0x544C5341u, idx, (uint32_t)(uintptr_t)__builtin_return_address(0), 0u, 0u, 0u);
-    if (idx == 0u) flush_log_to_hdd();
     return (idx < 64u) ? idx : 0xFFFFFFFFu;
 }
 uint32_t fh1_tls_set(uint32_t idx, uint32_t val) {
