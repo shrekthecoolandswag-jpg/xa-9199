@@ -670,63 +670,8 @@ void Fh1NotifyThreadC(void *param) {
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
 
-                    /* 2. Place HV17 stub + 3 return stubs inside PERMANENT xboxkrnl.exe .text (0x800785A0..0x8007860C = 28 words of dead media check)
-                     * so NOTHING ever jumps into 0x9158xxxx (which gets unmapped when XeXMenu or FH1 loads)! */
-                    uint32_t stub17_va = 0x800785A0u;
-                    {
-                        volatile uint32_t *q = (volatile uint32_t *)stub17_va;
-                        /* Indices 21..26 (0x800785F4..0x80078608): tiny permanent return gadgets inside xboxkrnl.exe! */
-                        uint32_t s_miss = stub17_va + 21u * 4u; /* 0x800785F4: li r3, 0; blr */
-                        uint32_t s_nui  = stub17_va + 23u * 4u; /* 0x800785FC: lis r3, 0x8007; ori r3, r3, 0x048F; blr */
-                        uint32_t s_2181 = s_nui;                /* returns E_NUI_NOTCONNECTED (0x8007048F) */
-
-                        q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
-                        q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
-                        q[2]  = 0xFBA1FFE0u; /* 2: std r29, -0x20(r1) */
-                        q[3]  = 0xFBC1FFE8u; /* 3: std r30, -0x18(r1) */
-                        q[4]  = 0xFBE1FFF0u; /* 4: std r31, -0x10(r1) */
-                        q[5]  = 0x9421FFC0u; /* 5: stwu r1, -0x40(r1) */
-                        q[6]  = 0x7C7F1B78u; /* 6: mr r31, r3 */
-                        q[7]  = 0x7C9E2378u; /* 7: mr r30, r4 */
-                        int32_t call17 = (int32_t)(va - (stub17_va + 8u * 4u));
-                        q[8]  = 0x48000001u | ((uint32_t)call17 & 0x03FFFFFCu); /* 8: bl va */
-                        q[9]  = 0x2B030000u; /* 9: cmplwi cr6, r3, 0 */
-                        q[10] = 0x409A0000u | ((15u - 10u) * 4u); /* 10: bne -> 15 (epilogue) */
-                        /* 11: missing ordinal -> if >= 2100 return s_nui (0x8007048F), else s_miss (0) */
-                        q[11] = 0x2B1E0834u; /* 11: cmplwi cr6, r30, 2100 */
-                        q[12] = 0x3C600000u | ((s_miss >> 16) & 0xFFFFu);
-                        q[13] = 0x60630000u | (s_miss & 0xFFFFu);
-                        q[14] = 0x41980008u; /* 14: blt cr6 -> 16 (epilogue, keep s_miss) */
-                        q[15] = 0x60630000u | (s_nui & 0xFFFFu); /* same high half 0x8007! */
-                        /* Fix 10 bne target to 16 (epilogue): */
-                        q[10] = 0x409A0000u | ((16u - 10u) * 4u);
-                        /* 16..20: epilogue */
-                        q[16] = 0x38210040u;
-                        q[17] = 0x8181FFF8u;
-                        q[18] = 0x7D8803A6u;
-                        q[19] = 0xEBA1FFE0u;
-                        q[20] = 0xEBC1FFE8u;
-                        /* wait: need 1 more word for ld r31 -> put s_miss at 22, s_nui at 24 (total 27 words <= 28 words!) */
-                        q[12] = 0x3C600000u | (((stub17_va + 22u * 4u) >> 16) & 0xFFFFu);
-                        q[13] = 0x60630000u | ((stub17_va + 22u * 4u) & 0xFFFFu);
-                        q[15] = 0x60630000u | ((stub17_va + 24u * 4u) & 0xFFFFu);
-                        q[21] = 0xEBE1FFF0u; /* ld r31, -0x10(r1) */
-                        /* Note: put blr right after q[21] by placing s_miss at 23, s_nui at 25: */
-                        q[12] = 0x3C600000u | (((stub17_va + 23u * 4u) >> 16) & 0xFFFFu);
-                        q[13] = 0x60630000u | ((stub17_va + 23u * 4u) & 0xFFFFu);
-                        q[15] = 0x60630000u | ((stub17_va + 25u * 4u) & 0xFFFFu);
-                        q[22] = 0x4E800020u; /* 22: blr */
-                        q[23] = 0x38600000u; /* 23: s_miss: li r3, 0 */
-                        q[24] = 0x4E800020u; /* 24: blr */
-                        q[25] = 0x3C608007u; /* 25: s_nui: lis r3, 0x8007 */
-                        q[26] = 0x6063048Fu; /* 26: ori r3, r3, 0x048F */
-                        q[27] = 0x4E800020u; /* 27: blr */
-                        for (uint32_t off = 0; off < 28u * 4u; off += 32u) {
-                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)q + off) : "memory");
-                        }
-                        __asm__ volatile ("sync\n\tisync" ::: "memory");
-                    }
-
+                    /* 2. Leave HV17 untouched on #114 (never overwrite 0x800785A0 XexLoadImage!) so XeXMenu works cleanly */
+                    uint32_t stub17_va = 0;
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
@@ -734,7 +679,7 @@ void Fh1NotifyThreadC(void *param) {
                             int32_t li = (int32_t)(w & 0x03FFFFFCu);
                             if (li & 0x02000000) li -= 0x04000000;
                             uint32_t tgt = c + (uint32_t)li;
-                            if (tgt == va) {
+                            if (stub17_va && tgt == va) {
                                 int32_t new_li = (int32_t)(stub17_va - c);
                                 *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
                                 __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
