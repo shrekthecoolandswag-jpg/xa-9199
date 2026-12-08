@@ -601,7 +601,11 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
-        if (st >= 0 && mod && *mod) Fh1DecryptLoadedModule(*mod);
+        if (st >= 0) {
+            HMODULE h = (mod && *mod) ? *mod : 0;
+            if (!h) XexGetModuleHandle(0, &h);
+            if (h) Fh1DecryptLoadedModule(h);
+        }
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
         for (uint32_t i = 0; i < n; i++) {
