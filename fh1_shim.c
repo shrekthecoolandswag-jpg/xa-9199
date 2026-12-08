@@ -546,6 +546,7 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
 
 typedef void (*pfnMmSetAddressProtect)(void *addr, uint32_t size, uint32_t protect);
 static pfnMmSetAddressProtect fn_MmSetAddressProtect = 0;
+static HMODULE *p_XexExecutableModuleHandle = 0;
 
 static void Fh1DecryptLoadedModule(HMODULE hmod)
 {
@@ -610,9 +611,8 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         if (st >= 0) {
             HMODULE h = (mod && *mod) ? *mod : 0;
-            const char *tail = name;
-            for (const char *p = name; *p; p++) { if (*p == '\\') tail = p + 1; }
-            if (!h && *tail) XexGetModuleHandle(tail, &h);
+            if (!h && p_XexExecutableModuleHandle) h = *p_XexExecutableModuleHandle;
+            fh1_record_call(0x484D4F44u, (uint32_t)(uintptr_t)mod, (uint32_t)(uintptr_t)p_XexExecutableModuleHandle, (uint32_t)(uintptr_t)h, 0u, 0u); /* HMOD */
             if (h) Fh1DecryptLoadedModule(h);
         }
         uint32_t n = g_hv17_cnt;
@@ -1006,6 +1006,9 @@ void Fh1NotifyThreadC(void *param) {
             void *p_mmp = 0;
             XexGetProcedureAddress(krnl, 194 /* MmSetAddressProtect */, &p_mmp);
             fn_MmSetAddressProtect = (pfnMmSetAddressProtect)p_mmp;
+            void *p_exh = 0;
+            XexGetProcedureAddress(krnl, 405 /* XexExecutableModuleHandle */, &p_exh);
+            p_XexExecutableModuleHandle = (HMODULE *)p_exh;
         }
     }
 
