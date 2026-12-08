@@ -544,25 +544,6 @@ void Fh1NotifyThreadC(void *param) {
     XexGetModuleHandle("xboxkrnl.exe", &krnl);
     XexGetModuleHandle("xam.xex", &xam);
 
-    /* Check if previous run left crash telemetry in persistent RAM at 0x8003F000 (magic 0x4648314C) */
-    {
-        volatile uint32_t *persist = (volatile uint32_t *)0x8003F000u;
-        if (persist[0] == 0x4648314Cu) {
-            uint32_t n = persist[1];
-            if (n > 64) n = 64;
-            for (uint32_t i = 0; i < n; i++) {
-                fh1_record_call(0x48563137 /* HV17 */, persist[2 + i], i, n, 0, 0);
-            }
-            uint32_t cidx = persist[128];
-            for (uint32_t j = 0; j < 16; j++) {
-                uint32_t lr_val = persist[129 + j];
-                if (lr_val) fh1_record_call(0x4C52434C /* LRCL */, lr_val, j, cidx, 0, 0);
-            }
-            persist[0] = 0;
-            flush_log_to_hdd();
-        }
-    }
-
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_HalSendSMCMessage, &p_smc);
         fn_HalSendSMCMessage = (pfnHalSendSMCMessage)p_smc;
@@ -694,47 +675,34 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t stub17_va = (uint32_t)&xa_trampolines[0];
                     {
                         volatile uint32_t *q = (volatile uint32_t *)stub17_va;
-                        /* Place title-callable stubs inside xboxkrnl.exe executable .text (0x800763EC..0x80076418) so title NX never faults! */
-                        volatile uint32_t *kstub = (volatile uint32_t *)0x800763ECu;
-                        /* kstub[0..10] = 0x800763EC: s_miss -> log LR to 0x8003F200 ring, li r3, 0; blr */
-                        kstub[0]  = 0x7D8802A6u; /* mflr r12 */
-                        kstub[1]  = 0x3D608003u; /* lis r11, 0x8003 */
-                        kstub[11]  = 0x616BF200u; /* ori r11, r11, 0xF200 */
-                        kstub[12]  = 0x814B0000u; /* lwz r10, 0(r11) (ring idx) */
-                        kstub[13]  = 0x392A0001u; /* addi r9, r10, 1 */
-                        kstub[14]  = 0x912B0000u; /* stw r9, 0(r11) */
-                        kstub[15]  = 0x554A103Eu; /* rlwinm r10, r10, 2, 26, 29 ((idx & 15) * 4) */
-                        kstub[16]  = 0x396BF204u; /* addi r11, r11, 4 */
-                        kstub[17]  = 0x7D8B512Eu; /* stwx r12, r11, r10 */
-                        kstub[18]  = 0x38600000u; /* li r3, 0 */
-                        kstub[19] = 0x4E800020u; /* blr */
-                        /* kstub[2..4] = 0x800763F4: s_nui -> lis r3, 0x8007; ori r3, r3, 0x048F; blr */
-                        kstub[11]  = 0x3C608007u; /* lis r3, 0x8007 */
-                        kstub[12]  = 0x6063048Fu; /* ori r3, r3, 0x048F (E_NUI_NOTCONNECTED) */
-                        kstub[13]  = 0x4E800020u; /* blr */
-                        /* kstub[5..17] = 0x80076400: exact xam_stub_2181 (writes E_NUI_NOTCONNECTED=0x8007048F to 12(r3) & returns it) */
-                        kstub[14]  = 0x3D608007u; /* lis r11, 0x8007 */
-                        kstub[15]  = 0x616B048Fu; /* ori r11, r11, 0x048F (E_NUI_NOTCONNECTED) */
-                        kstub[16]  = 0x2B030000u; /* cmplwi cr6, r3, 0 */
-                        kstub[17]  = 0x419A0020u; /* beq cr6, +32 (kstub[25]) */
-                        kstub[18]  = 0x39400000u; /* li r10, 0 */
-                        kstub[19] = 0x91430000u; /* stw r10, 0(r3) */
-                        kstub[20] = 0x91430004u; /* stw r10, 4(r3) */
-                        kstub[21] = 0x91430008u; /* stw r10, 8(r3) */
-                        kstub[22] = 0x9163000Cu; /* stw r11, 12(r3) */
-                        kstub[23] = 0x91430010u; /* stw r10, 16(r3) */
-                        kstub[24] = 0x91430014u; /* stw r10, 20(r3) */
-                        kstub[25] = 0x7D635B78u; /* mr r3, r11 */
-                        kstub[26] = 0x4E800020u; /* blr */
-                        for (uint32_t off = 0; off < 28u * 4u; off += 32u) {
+                        /* Place stubs in xa_trampolines[64..] (leaving 0x800763EC XexpParseOptionalHeaders completely untouched so XeXMenu works!) */
+                        volatile uint32_t *kstub = (volatile uint32_t *)&xa_trampolines[64];
+                        kstub[0]  = 0x38600000u; /* li r3, 0 */
+                        kstub[1]  = 0x4E800020u; /* blr */
+                        kstub[2]  = 0x3C608007u; /* lis r3, 0x8007 */
+                        kstub[3]  = 0x6063048Fu; /* ori r3, r3, 0x048F (E_NUI_NOTCONNECTED) */
+                        kstub[4]  = 0x4E800020u; /* blr */
+                        kstub[5]  = 0x3D608007u; /* lis r11, 0x8007 */
+                        kstub[6]  = 0x616B048Fu; /* ori r11, r11, 0x048F */
+                        kstub[7]  = 0x2B030000u; /* cmplwi cr6, r3, 0 */
+                        kstub[8]  = 0x419A0020u; /* beq cr6, +32 */
+                        kstub[9]  = 0x39400000u; /* li r10, 0 */
+                        kstub[10] = 0x91430000u;
+                        kstub[11] = 0x91430004u;
+                        kstub[12] = 0x91430008u;
+                        kstub[13] = 0x9163000Cu;
+                        kstub[14] = 0x91430010u;
+                        kstub[15] = 0x91430014u;
+                        kstub[16] = 0x7D635B78u;
+                        kstub[17] = 0x4E800020u;
+                        for (uint32_t off = 0; off < 20u * 4u; off += 32u) {
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)kstub + off) : "memory");
                         }
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
 
-                        uint32_t s_miss = 0x800763ECu;
-                        uint32_t s_nui  = 0x80076418u;
-                        uint32_t s_2181 = 0x80076424u;
-                        /* Save LR + r29..r31 in 0x30-byte stack frame so hypervisor sc cannot clobber LR/mod/ord! */
+                        uint32_t s_miss = (uint32_t)&kstub[0];
+                        uint32_t s_nui  = (uint32_t)&kstub[2];
+                        uint32_t s_2181 = (uint32_t)&kstub[5];
                         q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
                         q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
                         q[2]  = 0x93A1FFE4u; /* 2: stw r29, -0x1C(r1) */
@@ -748,12 +716,8 @@ void Fh1NotifyThreadC(void *param) {
                         q[9]  = 0x2B030000u; /* 9: cmplwi cr6, r3, 0 */
                         q[10] = 0x409A0000u | ((50u - 10u) * 4u); /* 10: bne cr6 -> 50 (epilogue) */
                         /* 11..20: record missing ordinal r30 into g_hv17_ords[g_hv17_cnt++] in pure PPC (no C calls!) */
-                        volatile uint32_t *persist = (volatile uint32_t *)0x8003F000u;
-                        persist[0] = 0x4648314Cu;
-                        persist[1] = 0;
-                        for (int z = 0; z < 17; z++) persist[128 + z] = 0;
-                        uint32_t p_cnt = 0x8003F004u;
-                        uint32_t p_arr = 0x8003F008u;
+                        uint32_t p_cnt = (uint32_t)&g_hv17_cnt;
+                        uint32_t p_arr = (uint32_t)&g_hv17_ords[0];
                         q[11] = 0x3D200000u | ((p_cnt >> 16) & 0xFFFFu);
                         q[12] = 0x61290000u | (p_cnt & 0xFFFFu);
                         q[13] = 0x81490000u; /* lwz r10, 0(r9) */
