@@ -526,7 +526,7 @@ void Fh1NotifyThreadC(void *param) {
     if (krnl) spoof_kernel_version(krnl);
 
     /* Locate and patch the ONLY STATUS_REVISION_MISMATCH (0xC0000059) in xboxkrnl .text (0x800B0000..0x800C8000) */
-    for (uint32_t va = 0x800B0000u; va < 0x800C8000u; va += 4) {
+    for (uint32_t va = 0x80060000u; va < 0x80130000u; va += 4) {
         volatile uint32_t *p_rev = (volatile uint32_t *)va;
         if (p_rev[0] == 0x3C60C000u && p_rev[1] == 0x60630059u) {
             p_rev[0] = 0x38600000u; /* li r3, 0 */
@@ -578,7 +578,7 @@ void Fh1NotifyThreadC(void *param) {
                 if (li & 0x02000000) li -= 0x04000000;
                 xexp_getproc = (void *)((uint32_t)&insns[14] + li);
             }
-            for (uint32_t va = 0x800B0000u; va < 0x800C8000u; va += 4) {
+            for (uint32_t va = 0x80060000u; va < 0x80130000u; va += 4) {
                 volatile uint32_t *p_hv17 = (volatile uint32_t *)va;
                 if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
                     uint32_t dst = (uint32_t)Fh1HvResolveHook;
