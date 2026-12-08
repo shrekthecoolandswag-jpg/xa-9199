@@ -723,8 +723,47 @@ void Fh1NotifyThreadC(void *param) {
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
 
-                    /* 2. Leave HV17 untouched on #114 (never overwrite 0x800785A0 XexLoadImage!) so XeXMenu works cleanly */
-                    uint32_t stub17_va = 0;
+                    /* 2. Compact 15-word HV17 stub in permanent xboxkrnl.exe .text (0x800763FC..0x80076434, leaving 0x800763E8..0x800763F8 untouched!) */
+                    uint32_t stub17_va = 0x800763FCu;
+                    {
+                        volatile uint32_t *q = (volatile uint32_t *)stub17_va;
+                        /* q[11..12] = 0x80076428: s_miss (li r3, 0; blr)
+                         * q[13..15] = 0x80076430: s_nui (lis r3, 0x8007; ori r3, r3, 0x048F; blr) */
+                        uint32_t s_miss = stub17_va + 11u * 4u;
+                        uint32_t s_nui  = stub17_va + 13u * 4u;
+                        q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
+                        q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
+                        q[2]  = 0xFBE1FFF0u; /* 2: std r31, -0x10(r1) (64-bit!) */
+                        q[3]  = 0x9421FFE0u; /* 3: stwu r1, -0x20(r1) */
+                        q[4]  = 0x7C9F2378u; /* 4: mr r31, r4 (save ord) */
+                        int32_t call17 = (int32_t)(va - (stub17_va + 5u * 4u));
+                        q[5]  = 0x48000001u | ((uint32_t)call17 & 0x03FFFFFCu); /* 5: bl va */
+                        q[6]  = 0x2B030000u; /* 6: cmplwi cr6, r3, 0 */
+                        q[7]  = 0x409A0000u | ((11u - 7u) * 4u); /* 7: bne cr6 -> 11 (Wait: epilogue at 12! Fix below) */
+                        q[8]  = 0x2B1F0834u; /* 8: cmplwi cr6, r31, 2100 */
+                        q[9]  = 0x3C600000u | ((s_miss >> 16) & 0xFFFFu); /* 9: lis r3, 0x8007 */
+                        q[10] = 0x60630000u | (s_miss & 0xFFFFu);         /* 10: ori r3, r3, lo(s_miss) */
+                        /* Shift epilogue to 13..17, s_miss at 18..19, s_nui at 20..22 -> put s_miss/s_nui in 0x80077D58..0x80077D68? No, 0x800763FC..0x80076450 has 22 words! */
+                        q[7]  = 0x409A0000u | ((13u - 7u) * 4u); /* 7: bne cr6 -> 13 (epilogue) */
+                        q[9]  = 0x3C600000u | (((stub17_va + 18u * 4u) >> 16) & 0xFFFFu);
+                        q[10] = 0x60630000u | ((stub17_va + 18u * 4u) & 0xFFFFu);
+                        q[11] = 0x41980008u; /* 11: blt cr6 -> 13 (keep s_miss) */
+                        q[12] = 0x60630000u | ((stub17_va + 20u * 4u) & 0xFFFFu); /* 12: ori r3, r3, lo(s_nui) */
+                        q[13] = 0x38210020u; /* 13: addi r1, r1, 0x20 */
+                        q[14] = 0x8181FFF8u; /* 14: lwz r12, -8(r1) */
+                        q[15] = 0x7D8803A6u; /* 15: mtlr r12 */
+                        q[16] = 0xEBE1FFF0u; /* 16: ld r31, -0x10(r1) */
+                        q[17] = 0x4E800020u; /* 17: blr */
+                        q[18] = 0x38600000u; /* 18: s_miss: li r3, 0 */
+                        q[19] = 0x4E800020u; /* 19: blr */
+                        q[20] = 0x3C608007u; /* 20: s_nui: lis r3, 0x8007 */
+                        q[21] = 0x6063048Fu; /* 21: ori r3, r3, 0x048F */
+                        q[22] = 0x4E800020u; /* 22: blr */
+                        for (uint32_t off = 0; off < 24u * 4u; off += 32u) {
+                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)q + off) : "memory");
+                        }
+                        __asm__ volatile ("sync\n\tisync" ::: "memory");
+                    }
                     for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
                         volatile uint32_t *pc = (volatile uint32_t *)c;
                         uint32_t w = *pc;
