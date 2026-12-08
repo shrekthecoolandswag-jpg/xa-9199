@@ -724,16 +724,39 @@ void Fh1NotifyThreadC(void *param) {
                         vals[3] = pool_base + 0x0C0u;
                         vals[4] = pool_base + 0x040u;
                         vals[5] = pool_base + 0x000u;
-                        uint32_t pool_hv18 = pool_base + 0x200u;
-                        uint32_t pool_hv17 = pool_base + 0x400u;
+                        uint32_t raw_hv18  = pool_base + 0x200u;
+                        uint32_t raw_hv17  = pool_base + 0x400u;
+                        uint32_t pool_hv18 = pool_base + 0x600u;
+                        uint32_t pool_hv17 = pool_base + 0x700u;
                         pic_ok = fh1_copy_code(vals[5], (const void *)fh1_c_stub_miss, vals)
                                & fh1_copy_code(vals[4], (const void *)fh1_c_stub_nui,  vals)
                                & fh1_copy_code(vals[2], (const void *)fh1_c_stub_one,  vals)
                                & fh1_copy_code(vals[3], (const void *)fh1_c_stub_2181, vals)
-                               & fh1_copy_code(pool_hv18, (const void *)fh1_c_hv18_hook, vals)
-                               & fh1_copy_code(pool_hv17, (const void *)fh1_c_hv17_hook, vals);
+                               & fh1_copy_code(raw_hv18, (const void *)fh1_c_hv18_hook, vals)
+                               & fh1_copy_code(raw_hv17, (const void *)fh1_c_hv17_hook, vals);
+                        /* Register-preserving syscall wrappers (preserve r4..r12, CR, CTR across C hooks!) */
+                        const uint32_t wrap_tpl[19] = {
+                            0x7D8802A6u, 0x9181FFF8u, 0x9421FF90u,
+                            0x90810010u, 0x90A10014u, 0x90C10018u, 0x90E1001Cu,
+                            0x91010020u, 0x91210024u, 0x91410028u, 0x9161002Cu,
+                            0x7D800026u, 0x91810030u,
+                            0x3D800000u, 0x618C0000u, 0x7D8903A6u, 0x4E800421u,
+                            0x81810030u, 0x7D8FF120u
+                        };
+                        const uint32_t wrap_ep[11] = {
+                            0x80810010u, 0x80A10014u, 0x80C10018u, 0x80E1001Cu,
+                            0x81010020u, 0x81210024u, 0x81410028u, 0x8161002Cu,
+                            0x38210070u, 0x8181FFF8u, 0x7D8803A6u
+                        };
+                        volatile uint32_t *w18 = (volatile uint32_t *)pool_hv18;
+                        volatile uint32_t *w17 = (volatile uint32_t *)pool_hv17;
+                        for (uint32_t i = 0; i < 19u; i++) { w18[i] = wrap_tpl[i]; w17[i] = wrap_tpl[i]; }
+                        w18[13] |= ((raw_hv18 >> 16) & 0xFFFFu); w18[14] |= (raw_hv18 & 0xFFFFu);
+                        w17[13] |= ((raw_hv17 >> 16) & 0xFFFFu); w17[14] |= (raw_hv17 & 0xFFFFu);
+                        for (uint32_t i = 0; i < 11u; i++) { w18[19u + i] = wrap_ep[i]; w17[19u + i] = wrap_ep[i]; }
+                        w18[30] = 0x4E800020u; w17[30] = 0x4E800020u;
                         if (pic_ok) {
-                            for (uint32_t off = 0; off < 0x1000u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
+                        for (uint32_t off = 0; off < 0x1000u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                             volatile uint32_t *cave = (volatile uint32_t *)0x80076D78u;
                             cave[0] = 0x38600000u;
                             cave[1] = 0x4E800020u;
