@@ -610,63 +610,125 @@ void Fh1NotifyThreadC(void *param) {
                 if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
                     g_hv17_addr = va;
                     g_fh1_log.xam_orig_max = va;
-                    /* Pure zero-stack PPC leaf stub at 0x80076DB0..0x80076DF8 for HV18 (va + 0x10 = 0x80076248):
-                     * Scans buffer (r3, r4) for 0x203CD600 (15574) -> 0x2023EF00 (9199) and jumps straight to va + 0x10! */
+                    /* 1. Pure zero-stack PPC leaf stub for HV18 (va + 0x10 = 0x80076248) inside 0x80076D78..0x80076DD4 (24 words max!) */
                     uint32_t hv18_va = va + 0x10u;
-                    uint32_t stub18_va = 0x80076D88u; /* inside dead XexpVerifyMinimumVersion body (0x80076D88..0x80076DD0) */
+                    uint32_t stub18_va = 0x80076D78u; /* exact start of dead XexpVerifyMinimumVersion (ends at 0x80076DD4) */
                     int redirected = 0, redir18 = 0;
                     if (((volatile uint32_t *)hv18_va)[0] == 0x38000018u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *p = (volatile uint32_t *)stub18_va;
-                        /* Leaf stub using only volatile r9, r10, r11, r12, cr0 (zero stack frame!) */
-                        p[0]  = 0x3D808000u;             /* lis r12, 0x8000 */
-                        p[1]  = 0x7C036040u;             /* cmplw cr0, r3, r12 */
-                        p[2]  = 0x41800038u;             /* blt cr0, +0x38 (skip to b hv18_va) */
-                        p[3]  = 0x3D80A000u;             /* lis r12, 0xA000 */
-                        p[4]  = 0x7C036040u;             /* cmplw cr0, r3, r12 */
-                        p[5]  = 0x4080002Cu;             /* bge cr0, +0x2C (skip) */
-                        p[6]  = 0x2B040100u;             /* cmplwi cr6, r4, 0x100 */
-                        p[7]  = 0x41980024u;             /* blt cr6, +0x24 (skip) */
-                        p[8]  = 0x3D800004u;             /* lis r12, 4 (0x40000) */
-                        p[9]  = 0x7C046040u;             /* cmplw cr0, r4, r12 */
-                        p[10] = 0x41810018u;             /* bgt cr0, +0x18 (skip) */
-                        p[11] = 0x5489F0BEu;             /* rlwinm r9, r4, 30, 2, 31 (words = r4 >> 2) */
-                        p[12] = 0x7D2903A6u;             /* mtctr r9 */
-                        p[13] = 0x7C6A1B78u;             /* mr r10, r3 */
-                        p[14] = 0x3D60203Cu;             /* lis r11, 0x203C */
-                        p[15] = 0x616BD600u;             /* ori r11, r11, 0xD600 (0x203CD600 = 15574) */
-                        /* loop (p[16]): */
-                        p[16] = 0x818A0000u;             /* lwz r12, 0(r10) */
-                        p[17] = 0x7C0C5800u;             /* cmpw cr0, r12, r11 */
-                        p[18] = 0x40820014u;             /* bne cr0, +0x14 (to p[23]) */
-                        p[19] = 0x3D802023u;             /* lis r12, 0x2023 */
-                        p[20] = 0x618CEF00u;             /* ori r12, r12, 0xEF00 (0x2023EF00 = 9199) */
-                        p[21] = 0x918A0000u;             /* stw r12, 0(r10) */
-                        p[22] = 0x7C0050ACu;             /* dcbst 0, r10 */
-                        /* next (p[23]): */
-                        p[23] = 0x394A0004u;             /* addi r10, r10, 4 */
-                        p[24] = 0x4200FFE0u;             /* bdnz -0x20 (to p[16]) */
-                        p[25] = 0x7C0004ACu;             /* sync */
-                        /* tail (p[26]): branch directly to hv18_va (0x80076248) */
-                        int32_t tail_li = (int32_t)(hv18_va - (stub18_va + 26u * 4u));
-                        p[26] = 0x48000000u | ((uint32_t)tail_li & 0x03FFFFFCu);
-                        for (uint32_t off = 0; off < 28u * 4u; off += 32u) {
+                        /* Indices 0..20 (21 words <= 24 words, never touches 0x80076DD8!) */
+                        p[0]  = 0x3D808000u; /* 0: lis r12, 0x8000 */
+                        p[1]  = 0x7C036040u; /* 1: cmplw cr0, r3, r12 */
+                        p[2]  = 0x41800000u | ((20u - 2u) * 4u); /* 2: blt -> 20 (tail) */
+                        p[3]  = 0x3D80A000u; /* 3: lis r12, 0xA000 */
+                        p[4]  = 0x7C036040u; /* 4: cmplw cr0, r3, r12 */
+                        p[5]  = 0x40800000u | ((20u - 5u) * 4u); /* 5: bge -> 20 (tail) */
+                        p[6]  = 0x2B040100u; /* 6: cmplwi cr6, r4, 0x100 */
+                        p[7]  = 0x41980000u | ((20u - 7u) * 4u); /* 7: blt cr6 -> 20 (tail) */
+                        p[8]  = 0x5489F0BEu; /* 8: rlwinm r9, r4, 30, 2, 31 (words = r4 >> 2) */
+                        p[9]  = 0x7D2903A6u; /* 9: mtctr r9 */
+                        p[10] = 0x7C6A1B78u; /* 10: mr r10, r3 */
+                        p[11] = 0x3D60203Cu; /* 11: lis r11, 0x203C */
+                        p[12] = 0x616BD600u; /* 12: ori r11, r11, 0xD600 (0x203CD600 = 15574) */
+                        p[13] = 0x818A0000u; /* 13: loop: lwz r12, 0(r10) */
+                        p[14] = 0x7C0C5800u; /* 14: cmpw cr0, r12, r11 */
+                        p[15] = 0x40820000u | ((18u - 15u) * 4u); /* 15: bne -> 18 (next) */
+                        p[16] = 0x3D802023u; /* 16: lis r12, 0x2023 */
+                        p[17] = 0x618CEF00u; /* 17: ori r12, r12, 0xEF00 (0x2023EF00 = 9199) */
+                        /* wait: need 1 more word for stw + dcbst -> 22 words total (0x80076D78..0x80076DCC <= 0x80076DD4!) */
+                        p[2]  = 0x41800000u | ((22u - 2u) * 4u);
+                        p[5]  = 0x40800000u | ((22u - 5u) * 4u);
+                        p[7]  = 0x41980000u | ((22u - 7u) * 4u);
+                        p[15] = 0x40820000u | ((20u - 15u) * 4u);
+                        p[18] = 0x918A0000u; /* 18: stw r12, 0(r10) */
+                        p[19] = 0x7C0050ACu; /* 19: dcbst 0, r10 */
+                        p[20] = 0x394A0004u; /* 20: next: addi r10, r10, 4 */
+                        p[21] = 0x42000000u | (((uint32_t)(13 - 21) * 4u) & 0xFFFFu); /* 21: bdnz -> 13 */
+                        int32_t tail18 = (int32_t)(hv18_va - (stub18_va + 22u * 4u));
+                        p[22] = 0x48000000u | ((uint32_t)tail18 & 0x03FFFFFCu); /* 22: b hv18_va */
+                        for (uint32_t off = 0; off < 23u * 4u; off += 32u) {
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)p + off) : "memory");
                         }
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
+                    }
 
-                        for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
-                            volatile uint32_t *pc = (volatile uint32_t *)c;
-                            uint32_t w = *pc;
-                            if ((w >> 26) == 18 && (w & 1)) {
-                                int32_t li = (int32_t)(w & 0x03FFFFFCu);
-                                if (li & 0x02000000) li -= 0x04000000;
-                                if (c + (uint32_t)li == hv18_va) {
-                                    int32_t new_li = (int32_t)(stub18_va - c);
-                                    *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
-                                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
-                                    redir18++;
-                                }
+                    /* 2. Pure zero-stack PPC leaf stub for HV17 (va = 0x80076238) inside xa_trampolines (calls va via bl so SRR0 is in xboxkrnl!) */
+                    extern uint32_t xa_trampolines[];
+                    uint32_t stub17_va = (uint32_t)&xa_trampolines[0];
+                    {
+                        volatile uint32_t *q = (volatile uint32_t *)stub17_va;
+                        uint32_t s_miss = g_krnl_stub_table[0];
+                        uint32_t s_2181 = g_xam_stub_table[2180];
+                        uint32_t s_nui  = g_xam_stub_table[2100];
+                        q[0]  = 0x7D6802A6u; /* 0: mflr r11 (save LR in volatile r11) */
+                        q[1]  = 0x7C691B78u; /* 1: mr r9, r3 (save mod) */
+                        q[2]  = 0x7C8A2378u; /* 2: mr r10, r4 (save ord) */
+                        int32_t call17 = (int32_t)(va - (stub17_va + 3u * 4u));
+                        q[3]  = 0x48000001u | ((uint32_t)call17 & 0x03FFFFFCu); /* 3: bl va (sc 0x17 executes inside xboxkrnl!) */
+                        q[4]  = 0x2B030000u; /* 4: cmplwi cr6, r3, 0 */
+                        q[5]  = 0x419A0000u | ((8u - 5u) * 4u); /* 5: beq cr6 -> 8 (missing ordinal!) */
+                        q[6]  = 0x7D6803A6u; /* 6: found: mtlr r11 */
+                        q[7]  = 0x4E800020u; /* 7: blr */
+                        /* 8: missing ordinal -> restore r3=r9, r4=r10 and map XMA / 2181 / Kinect / 0 */
+                        q[8]  = 0x7D234B78u; /* 8: mr r3, r9 */
+                        q[9]  = 0x2B0A031Fu; /* 9: cmplwi cr6, r10, 799 */
+                        q[10] = 0x409A0000u | ((14u - 10u) * 4u); /* 10: bne -> 14 */
+                        q[11] = 0x3880018Fu; /* 11: li r4, 399 */
+                        q[12] = 0x7D6803A6u; /* 12: mtlr r11 */
+                        int32_t b17_a = (int32_t)(va - (stub17_va + 13u * 4u));
+                        q[13] = 0x48000000u | ((uint32_t)b17_a & 0x03FFFFFCu); /* 13: b va */
+                        q[14] = 0x2B0A0323u; /* 14: cmplwi cr6, r10, 803 */
+                        q[15] = 0x409A0000u | ((19u - 15u) * 4u); /* 15: bne -> 19 */
+                        q[16] = 0x38800190u; /* 16: li r4, 400 */
+                        q[17] = 0x7D6803A6u; /* 17: mtlr r11 */
+                        int32_t b17_b = (int32_t)(va - (stub17_va + 18u * 4u));
+                        q[18] = 0x48000000u | ((uint32_t)b17_b & 0x03FFFFFCu); /* 18: b va */
+                        q[19] = 0x2B0A0324u; /* 19: cmplwi cr6, r10, 804 */
+                        q[20] = 0x409A0000u | ((24u - 20u) * 4u); /* 20: bne -> 24 */
+                        q[21] = 0x38800191u; /* 21: li r4, 401 */
+                        q[22] = 0x7D6803A6u; /* 22: mtlr r11 */
+                        int32_t b17_c = (int32_t)(va - (stub17_va + 23u * 4u));
+                        q[23] = 0x48000000u | ((uint32_t)b17_c & 0x03FFFFFCu); /* 23: b va */
+                        q[24] = 0x2B0A0885u; /* 24: cmplwi cr6, r10, 2181 */
+                        q[25] = 0x409A0000u | ((30u - 25u) * 4u); /* 25: bne -> 30 */
+                        q[26] = 0x3C600000u | ((s_2181 >> 16) & 0xFFFFu);
+                        q[27] = 0x60630000u | (s_2181 & 0xFFFFu);
+                        q[28] = 0x7D6803A6u;
+                        q[29] = 0x4E800020u;
+                        q[30] = 0x2B0A0834u; /* 30: cmplwi cr6, r10, 2100 */
+                        q[31] = 0x41980000u | ((36u - 31u) * 4u); /* 31: blt -> 36 */
+                        q[32] = 0x3C600000u | ((s_nui >> 16) & 0xFFFFu);
+                        q[33] = 0x60630000u | (s_nui & 0xFFFFu);
+                        q[34] = 0x7D6803A6u;
+                        q[35] = 0x4E800020u;
+                        q[36] = 0x3C600000u | ((s_miss >> 16) & 0xFFFFu);
+                        q[37] = 0x60630000u | (s_miss & 0xFFFFu);
+                        q[38] = 0x7D6803A6u;
+                        q[39] = 0x4E800020u;
+                        for (uint32_t off = 0; off < 40u * 4u; off += 32u) {
+                            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)q + off) : "memory");
+                        }
+                        __asm__ volatile ("sync\n\tisync" ::: "memory");
+                    }
+
+                    for (uint32_t c = 0x80060000u; c < 0x80130000u; c += 4) {
+                        volatile uint32_t *pc = (volatile uint32_t *)c;
+                        uint32_t w = *pc;
+                        if ((w >> 26) == 18 && (w & 1)) {
+                            int32_t li = (int32_t)(w & 0x03FFFFFCu);
+                            if (li & 0x02000000) li -= 0x04000000;
+                            uint32_t tgt = c + (uint32_t)li;
+                            if (tgt == va) {
+                                int32_t new_li = (int32_t)(stub17_va - c);
+                                *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
+                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
+                                redirected++;
+                            } else if (g_hv18_addr && tgt == hv18_va) {
+                                int32_t new_li = (int32_t)(stub18_va - c);
+                                *pc = 0x48000001u | ((uint32_t)new_li & 0x03FFFFFCu);
+                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
+                                redir18++;
                             }
                         }
                     }
