@@ -27,7 +27,6 @@
     NV64_THUNK Fh1CrashFlush, Fh1CrashFlushC
     NV64_THUNK Fh1Hv15Hook, Fh1Hv15HookC
     NV64_THUNK Fh1ThreadHook, Fh1ThreadHookC
-    NV64_THUNK Fh1Hv1BHook, Fh1Hv1BHookC
     NV64_THUNK Fh1Thread255Hook, Fh1Thread255HookC
     NV64_THUNK Fh1EntryProbe, Fh1EntryProbeC
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
