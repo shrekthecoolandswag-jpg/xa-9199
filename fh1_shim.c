@@ -603,12 +603,10 @@ static void fh1_decrypt_pal_image_in_ram(void) {
             ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
             for (int j = 0; j < 16; j++) iv[j] = next_iv[j];
             for (uint32_t off = 0; off < len; off += 128u) {
-                __asm__ volatile ("dcbst 0, %0
-	icbi 0, %0" : : "r"(p + off) : "memory");
+                __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
             }
         }
-        __asm__ volatile ("sync
-	isync" ::: "memory");
+        __asm__ volatile ("sync\n\tisync" ::: "memory");
         after_w = *(volatile uint32_t *)0x82000000u;
         ep_w = *(volatile uint32_t *)0x82A6FBC0u;
     }
