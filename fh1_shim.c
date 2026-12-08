@@ -504,10 +504,10 @@ static void flush_log_to_hdd(void)
 
     uint32_t total = (uint32_t)(p - out);
     const char *paths[4] = {
-        "\\Device\\Mass0\\fh1_log.txt",
+        "\\Device\\Harddisk0\\Partition1\\fh1_log.txt",
         "\\Device\\Mass1\\fh1_log.txt",
         "\\Device\\Mass2\\fh1_log.txt",
-        "\\Device\\Harddisk0\\Partition1\\fh1_log.txt"
+        "\\Device\\Mass0\\fh1_log.txt"
     };
     int wrote_any = 0;
     for (int i = 0; i < 4; i++) {
@@ -654,7 +654,7 @@ void Fh1NotifyThreadC(void *param) {
                         const uint32_t ch18[25] = {
                             0x3D605845u,0x616B5832u,0x7C6A1B78u,0x5549273Eu,
                             0x2B090008u,0x419A000Cu,0x2B09000Au,0x409A0044u,
-                            0x818A0000u,0x7C0C5800u,0x40820038u,0x39200100u,
+                            0x818A0000u,0x7C0C5800u,0x40820038u,0x39200040u,
                             0x7D2903A6u,0x3D60203Cu,0x616BD600u,0x818A0000u,
                             0x7C0C5800u,0x40820010u,0x3D802023u,0x618CEF00u,
                             0x918A0000u,0x394A0004u,0x4200FFE4u,0x7C0004ACu,
