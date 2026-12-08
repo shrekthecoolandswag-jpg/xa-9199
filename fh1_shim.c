@@ -417,6 +417,9 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
+    if (g_fh1_launched) {
+        g_fh1_launched = 2;
+    }
     return st;
 }
 
@@ -607,10 +610,13 @@ void Fh1NotifyThreadC(void *param) {
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
         if (g_fh1_launched && !flushed) {
-            int64_t wait5 = -50000000LL;
-            KeDelayExecutionThread(0, 0, &wait5);
+            int64_t wait3 = -30000000LL;
+            KeDelayExecutionThread(0, 0, &wait3);
             flush_log_to_hdd();
             flushed = 1;
+        } else if (flushed == 1 && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0xFFFE07D1) {
+            flush_log_to_hdd();
+            flushed = 2;
         }
     }
 
