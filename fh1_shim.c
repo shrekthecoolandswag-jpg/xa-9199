@@ -6,6 +6,7 @@
 /* NV64_THUNK wrappers from fh1_thunks.s */
 extern void Fh1NotifyThread(void *param);
 extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
+extern NTSTATUS Fh1XexpGetProcHook(uint32_t ordinal, HMODULE module, void **out_addr);
 extern uint32_t Fh1SysUpdateHook(void *r3, void *r4, void *r5);
 extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
@@ -151,6 +152,39 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
     wr_le32(&exp_dir[5], 860);
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
     return num_funcs;
+}
+
+NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) {
+    typedef NTSTATUS (*fn_xexp_t)(uint32_t, HMODULE, void **);
+    fn_xexp_t orig = (fn_xexp_t)d_getproc.trampoline;
+    NTSTATUS st = orig(ordinal, module, out_addr);
+    if (st >= 0 && out_addr && *out_addr) {
+        return st;
+    }
+    if (!out_addr) return st;
+
+    uint32_t mbase = module ? *(volatile uint32_t *)((uint8_t *)module + 0x18) : 0;
+    fh1_record_call(0x58455850 /* XEXP */, mbase, ordinal, (uint32_t)st, 0, 0);
+
+    if (ordinal == 799 || ordinal == 788 || ordinal == 784) {
+        return orig(399, module, out_addr);
+    }
+    if (ordinal == 803 || ordinal == 789 || ordinal == 785) {
+        return orig(400, module, out_addr);
+    }
+    if (ordinal == 804 || ordinal == 792 || ordinal == 786) {
+        return orig(401, module, out_addr);
+    }
+    if (ordinal == 2181) {
+        *out_addr = (void *)g_xam_stub_table[2180];
+        return 0;
+    }
+    if (ordinal >= 2100 && ordinal < 2500) {
+        *out_addr = (void *)g_xam_stub_table[ordinal];
+        return 0;
+    }
+    *out_addr = (void *)g_krnl_stub_table[0];
+    return 0;
 }
 
 NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
@@ -491,10 +525,16 @@ void Fh1NotifyThreadC(void *param) {
                     break;
                 }
             }
-            g_fh1_log.xam_orig_max = (uint32_t)p_getproc;
-            fh1_record_call(0x47505232 /* GPR2 */, insns[8], insns[9], insns[10], insns[11], insns[12]);
-            fh1_record_call(0x47505233 /* GPR3 */, insns[13], insns[14], insns[15], insns[16], insns[17]);
-            detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, Fh1GetProcHook);
+            /* insns[14] (0x80078040) is bl 0x80076650 (XexpGetProcedureAddress(ordinal, module, out_addr)) */
+            uint32_t w14 = insns[14];
+            void *xexp_getproc = (void *)0x80076650;
+            if ((w14 >> 26) == 18 && (w14 & 1)) {
+                int32_t li = (int32_t)(w14 & 0x03FFFFFCu);
+                if (li & 0x02000000) li -= 0x04000000;
+                xexp_getproc = (void *)((uint32_t)&insns[14] + li);
+            }
+            g_fh1_log.xam_orig_max = (uint32_t)xexp_getproc;
+            detour_install(&d_getproc, "XexpGetProcedureAddress", xexp_getproc, Fh1XexpGetProcHook);
         }
     }
 
