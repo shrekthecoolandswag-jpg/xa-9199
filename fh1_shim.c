@@ -705,10 +705,10 @@ void Fh1NotifyThreadC(void *param) {
                         uint32_t s_2181 = (uint32_t)&kstub[5];
                         q[0]  = 0x7D8802A6u; /* 0: mflr r12 */
                         q[1]  = 0x9181FFF8u; /* 1: stw r12, -8(r1) */
-                        q[2]  = 0x93A1FFE4u; /* 2: stw r29, -0x1C(r1) */
-                        q[3]  = 0x93C1FFE8u; /* 3: stw r30, -0x18(r1) */
-                        q[4]  = 0x93E1FFECu; /* 4: stw r31, -0x14(r1) */
-                        q[5]  = 0x9421FFD0u; /* 5: stwu r1, -0x30(r1) */
+                        q[2]  = 0xFBA1FFE0u; /* 2: std r29, -0x20(r1) (64-bit!) */
+                        q[3]  = 0xFBC1FFE8u; /* 3: std r30, -0x18(r1) (64-bit!) */
+                        q[4]  = 0xFBE1FFF0u; /* 4: std r31, -0x10(r1) (64-bit!) */
+                        q[5]  = 0x9421FFC0u; /* 5: stwu r1, -0x40(r1) */
                         q[6]  = 0x7C7F1B78u; /* 6: mr r31, r3 (save mod) */
                         q[7]  = 0x7C9E2378u; /* 7: mr r30, r4 (save ord) */
                         int32_t call17 = (int32_t)(va - (stub17_va + 8u * 4u));
@@ -766,13 +766,13 @@ void Fh1NotifyThreadC(void *param) {
                         q[49] = 0x3C600000u | ((s_miss >> 16) & 0xFFFFu);
                         q[50] = 0x60630000u | (s_miss & 0xFFFFu);
                         /* 51: epilogue */
-                        q[51] = 0x38210030u;
-                        q[52] = 0x8181FFF8u;
-                        q[53] = 0x7D8803A6u;
-                        q[54] = 0x83A1FFE4u;
-                        q[55] = 0x83C1FFE8u;
-                        q[56] = 0x83E1FFECu;
-                        q[57] = 0x4E800020u;
+                        q[51] = 0x38210040u; /* addi r1, r1, 0x40 */
+                        q[52] = 0x8181FFF8u; /* lwz r12, -8(r1) */
+                        q[53] = 0x7D8803A6u; /* mtlr r12 */
+                        q[54] = 0xEBA1FFE0u; /* ld r29, -0x20(r1) (64-bit!) */
+                        q[55] = 0xEBC1FFE8u; /* ld r30, -0x18(r1) (64-bit!) */
+                        q[56] = 0xEBE1FFF0u; /* ld r31, -0x10(r1) (64-bit!) */
+                        q[57] = 0x4E800020u; /* blr */
                         for (uint32_t off = 0; off < 60u * 4u; off += 32u) {
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)q + off) : "memory");
                         }
