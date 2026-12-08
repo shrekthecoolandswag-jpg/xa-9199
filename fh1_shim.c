@@ -634,12 +634,13 @@ void Fh1NotifyThreadC(void *param) {
                     void *p_exalloc = 0;
                     XexGetProcedureAddress(krnl, 183, &p_exalloc);
                     uint32_t pool_base = 0;
+                    uint32_t va_alloc = 0;
                     if (p_exalloc) {
                         typedef uint32_t (*fn_mm_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-                        uint32_t va_alloc = ((fn_mm_t)p_exalloc)(0, 0x1000u, 0x40u, 0, 0xFFFFFFFFu, 0x1000u);
-                        if (va_alloc >= 0xA0000000u) pool_base = va_alloc;
+                        va_alloc = ((fn_mm_t)p_exalloc)(0, 0x1000u, 0x40u, 0, 0xFFFFFFFFu, 0x1000u);
+                        if (va_alloc >= 0x80000000u) pool_base = va_alloc;
                     }
-                    fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_exalloc, va, hv18_va, 0);
+                    fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_exalloc, va, hv18_va, va_alloc);
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *pool = (volatile uint32_t *)pool_base;
