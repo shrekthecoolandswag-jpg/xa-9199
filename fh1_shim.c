@@ -570,13 +570,12 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             uint32_t lph = ((pfnMmPhys)p_mmp)((void *)ldr_va);
             if (lph && lph < 0x20000000u) {
                 uint32_t *ldr = (uint32_t *)(0x80000000u | lph);
-                for (int k = 0; k <= 15; k++) {
+                for (int k = 25; k < 64; k++) {
                     if (ldr[k] > 0x82000000u && ldr[k] < 0x84000000u && (ldr[k] & 3u) == 0u) {
                         uint32_t eph = ((pfnMmPhys)p_mmp)((void *)ldr[k]);
                         if (eph && eph < 0x20000000u) {
                             ep_va = ldr[k];
                             ep_op = *(volatile uint32_t *)(0x80000000u | eph);
-                            detour_install(&d_ep, "Fh1Entry", (void *)ep_va, (const void *)Fh1EntryProbe);
                             break;
                         }
                     }
