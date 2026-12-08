@@ -149,9 +149,6 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
         uint32_t rva = stub_table[i] - image_base;
         eat[i] = eat_is_be ? rva : __builtin_bswap32(rva);
     }
-    eat[798] = eat[398]; /* ord 799 -> ord 399 (XMACreateContext) */
-    eat[802] = eat[399]; /* ord 803 -> ord 400 (XMAInitializeContext) */
-    eat[803] = eat[400]; /* ord 804 -> ord 401 (XMADestroyContext) */
     for (uint32_t off = 796 * 4; off < 860 * 4; off += 128) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)eat + off) : "memory");
     }
