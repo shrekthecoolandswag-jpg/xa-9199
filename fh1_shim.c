@@ -1007,7 +1007,7 @@ void Fh1NotifyThreadC(void *param) {
             XexGetProcedureAddress(krnl, 194 /* MmSetAddressProtect */, &p_mmp);
             fn_MmSetAddressProtect = (pfnMmSetAddressProtect)p_mmp;
             void *p_exh = 0;
-            XexGetProcedureAddress(krnl, 405 /* XexExecutableModuleHandle */, &p_exh);
+            XexGetProcedureAddress(krnl, 403 /* XexExecutableModuleHandle */, &p_exh);
             p_XexExecutableModuleHandle = (HMODULE *)p_exh;
         }
     }
