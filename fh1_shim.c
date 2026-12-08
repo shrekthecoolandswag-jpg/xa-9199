@@ -1178,7 +1178,7 @@ void Fh1NotifyThreadC(void *param) {
                         __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(hv1c) : "memory");
                     }
                     uint32_t hv15_va = va - 0x100u; /* 0x80076138: syscall 0x15 HvxImageXex2PageDecrypt */
-                    uint32_t stub15_va = 0x80070150u;
+                    uint32_t stub15_va = 0x80076D90u;
                     volatile uint32_t *st15 = (volatile uint32_t *)stub15_va;
                     if (*(volatile uint32_t *)hv15_va == 0x38000015u && st15[0] == 0u && st15[1] == 0u && st15[2] == 0u && st15[3] == 0u) {
                         uint32_t dst = (uint32_t)(uintptr_t)Fh1Hv15Hook;
