@@ -589,6 +589,7 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
     fh1_aes128_init(rk, tkey);
 
     fh1_record_call(0x41455331u, base_va, tot_sz, hdr_va, ff_sz, (uint32_t)(uintptr_t)fn_MmGetPhysicalAddress); /* AES1 */
+    flush_log_to_hdd();
     if (!fn_MmGetPhysicalAddress) return;
     uint32_t vptr = base_va;
     for (uint32_t o = 8u; o + 8u <= ff_sz; o += 8u) {
@@ -602,7 +603,7 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
                 uint32_t page_rem = 0x1000u - (cur_va & 0xFFFu);
                 uint32_t step = (dlen - done < page_rem) ? (dlen - done) : page_rem;
                 uint32_t phys = fn_MmGetPhysicalAddress((void *)cur_va);
-                if (phys != 0u) {
+                if (phys != 0u && phys < 0x20000000u && (phys & 0xFFFu) == 0u) {
                     uint8_t *kptr = (uint8_t *)(0xA0000000u | phys);
                     fh1_aes128_cbc_dec_iv(rk, kptr, step, iv);
                     for (uint32_t c = 0u; c < step; c += 32u) {
