@@ -630,8 +630,8 @@ static void flush_log_to_hdd(void)
         const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, 5, 0x60 };
     {
         volatile uint32_t *mb = (volatile uint32_t *)0x80070198u;
-        if (mb[0] != 0u) {
-            fh1_record_call(0x4D495353u, mb[0], mb[1], mb[2], mb[3], mb[4]);
+        if (mb[0] != 0u && mb[0] != 0x38200000u) {
+            fh1_record_call(0x42554743u, mb[0], mb[1], mb[2], mb[3], mb[4]);
             mb[0] = 0u;
         }
     }
@@ -665,6 +665,24 @@ void Fh1NotifyThreadC(void *param) {
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_HalSendSMCMessage, &p_smc);
         fn_HalSendSMCMessage = (pfnHalSendSMCMessage)p_smc;
+        void *p_rtf = 0;
+        XexGetProcedureAddress(krnl, 40 /* HalReturnToFirmware */, &p_rtf);
+        if (p_rtf) {
+            volatile uint32_t *bb = (volatile uint32_t *)0x80070178u;
+            bb[0] = 0x3D808007u; /* lis r12, 0x8007 */
+            bb[1] = 0x906C0198u; /* stw r3, 0x0198(r12) (BugCheckCode) */
+            bb[2] = 0x908C019Cu; /* stw r4, 0x019C(r12) (Param1 / ExceptionCode) */
+            bb[3] = 0x90AC01A0u; /* stw r5, 0x01A0(r12) (Param2 / Crashing PC) */
+            bb[4] = 0x90CC01A4u; /* stw r6, 0x01A4(r12) (Param3) */
+            bb[5] = 0x7D6802A6u; /* mflr r11 */
+            bb[6] = 0x916C01A8u; /* stw r11, 0x01A8(r12) (LR) */
+            bb[7] = 0x38600001u; /* li r3, 1 (HalRebootRoutine) */
+            int32_t rel = (int32_t)((uint32_t)(uintptr_t)p_rtf - 0x80070198u + 4u);
+            bb[8] = 0x48000000u | ((uint32_t)rel & 0x03FFFFFCu); /* b HalReturnToFirmware */
+            *(volatile uint32_t *)0x80070030u = 0x48000148u; /* b 0x80070178 */
+            for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)0x80070030u + off) : "memory");
+            __asm__ volatile ("sync\n\tisync" ::: "memory");
+        }
     }
 
     if (xam) {
@@ -756,7 +774,6 @@ void Fh1NotifyThreadC(void *param) {
                     if (*(volatile uint32_t *)hv18_va == 0x38000018u && (8u + n18 + n17) <= 95u) {
                         g_hv18_addr = hv18_va;
                         volatile uint32_t *pool = (volatile uint32_t *)pool_base;
-                        for (uint32_t z = 0; z < 5u; z++) ((volatile uint32_t *)0x80070198u)[z] = 0u;
                         pool[0] = 0x48000000u;
                         pool[1] = 0x38600000u; pool[2] = 0x4E800020u; /* +0x04 = 0x80070034: stub_miss */
                         pool[3] = 0x3C608007u; pool[4] = 0x6063048Fu; pool[5] = 0x4E800020u; /* +0x0C = 0x8007003C: stub_nui */
