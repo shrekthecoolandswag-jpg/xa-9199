@@ -25,6 +25,15 @@
     NV64_THUNK Fh1NotifyThread, Fh1NotifyThreadC
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC
     NV64_THUNK Fh1XexpGetProcHook, Fh1XexpGetProcHookC
+    NV64_THUNK Fh1HvResolveHook, Fh1HvResolveHookC
+
+    .text
+    .globl call_hv_resolve_17
+    .p2align 2
+call_hv_resolve_17:
+    li 0, 0x17
+    sc
+    blr
     NV64_THUNK Fh1SysUpdateHook, Fh1SysUpdateHookC
     NV64_THUNK Fh1UpdateDialogHook, Fh1UpdateDialogHookC
     NV64_THUNK Fh1LoadImgHook, Fh1LoadImgHookC

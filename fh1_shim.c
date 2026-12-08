@@ -7,6 +7,8 @@
 extern void Fh1NotifyThread(void *param);
 extern NTSTATUS Fh1GetProcHook(HMODULE module, uint32_t ordinal, void **out_addr);
 extern NTSTATUS Fh1XexpGetProcHook(uint32_t ordinal, HMODULE module, void **out_addr);
+extern uint32_t Fh1HvResolveHook(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
+extern uint32_t call_hv_resolve_17(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6);
 extern uint32_t Fh1SysUpdateHook(void *r3, void *r4, void *r5);
 extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
@@ -152,6 +154,31 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
     wr_le32(&exp_dir[5], 860);
     __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
     return num_funcs;
+}
+
+uint32_t Fh1HvResolveHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
+    uint32_t res = call_hv_resolve_17(r3, r4, r5, r6);
+    if (res != 0) {
+        return res;
+    }
+    fh1_record_call(0x48563137 /* HV17 */, r3, r4, r5, r6, 0);
+
+    if (r4 == 799 || r4 == 788 || r4 == 784) {
+        return call_hv_resolve_17(r3, 399, r5, r6);
+    }
+    if (r4 == 803 || r4 == 789 || r4 == 785) {
+        return call_hv_resolve_17(r3, 400, r5, r6);
+    }
+    if (r4 == 804 || r4 == 792 || r4 == 786) {
+        return call_hv_resolve_17(r3, 401, r5, r6);
+    }
+    if (r4 == 2181) {
+        return g_xam_stub_table[2180];
+    }
+    if (r4 >= 2100 && r4 < 2500) {
+        return g_xam_stub_table[r4];
+    }
+    return g_krnl_stub_table[0];
 }
 
 NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) {
@@ -540,8 +567,17 @@ void Fh1NotifyThreadC(void *param) {
                 if (li & 0x02000000) li -= 0x04000000;
                 xexp_getproc = (void *)((uint32_t)&insns[14] + li);
             }
-            g_fh1_log.xam_orig_max = (uint32_t)xexp_getproc;
-            detour_install(&d_getproc, "XexpGetProcedureAddress", xexp_getproc, Fh1XexpGetProcHook);
+            g_fh1_log.xam_orig_max = 0x800B6238u;
+            volatile uint32_t *p_hv17 = (volatile uint32_t *)0x800B6238;
+            if (p_hv17[0] == 0x38000017u && p_hv17[1] == 0x44000002u && p_hv17[2] == 0x4E800020u) {
+                uint32_t dst = (uint32_t)Fh1HvResolveHook;
+                p_hv17[1] = 0x618C0000u | (dst & 0xFFFFu);         /* ori r12, r12, lo */
+                p_hv17[2] = 0x7D8903A6u;                           /* mtctr r12 */
+                p_hv17[3] = 0x4E800420u;                           /* bctr */
+                __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(p_hv17) : "memory");
+                p_hv17[0] = 0x3D800000u | ((dst >> 16) & 0xFFFFu); /* lis r12, hi */
+                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_hv17) : "memory");
+            }
         }
     }
 
