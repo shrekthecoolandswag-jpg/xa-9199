@@ -544,22 +544,28 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
+typedef uint8_t (*pfnMmIsAddressValid)(void *addr);
+static pfnMmIsAddressValid fn_MmIsAddressValid = 0;
+
 static void Fh1DecryptLoadedModule(HMODULE hmod)
 {
-    if (!hmod || (uintptr_t)hmod < 0x80000000u) return;
+    if (!hmod || !fn_MmIsAddressValid || !fn_MmIsAddressValid((void *)hmod)) return;
     volatile uint8_t *ldr = (volatile uint8_t *)hmod;
     uint32_t base_va = rd_be32_u(ldr + 0x18u);
     uint32_t tot_sz  = rd_be32_u(ldr + 0x20u);
     if (base_va < 0x82000000u || base_va >= 0x90000000u || tot_sz < 0x1000u || tot_sz > 0x04000000u) return;
 
     volatile uint8_t *hdr = 0;
-    for (uint32_t off = 0x40u; off <= 0x74u; off += 4u) {
+    for (uint32_t off = 0x38u; off <= 0x80u; off += 4u) {
         uint32_t cand = rd_be32_u(ldr + off);
-        if (cand >= 0x80000000u && rd_be32_u((volatile uint8_t *)cand) == 0x58455832u) {
-            hdr = (volatile uint8_t *)cand;
-            break;
+        if (cand >= 0x80000000u && (cand & 3u) == 0u && fn_MmIsAddressValid((void *)cand)) {
+            if (rd_be32_u((volatile uint8_t *)cand) == 0x58455832u) {
+                hdr = (volatile uint8_t *)cand;
+                break;
+            }
         }
     }
+    fh1_record_call(0x41455330u, base_va, tot_sz, (uint32_t)(uintptr_t)hdr, 0u, 0u); /* AES0 */
     if (!hdr) return;
 
     uint32_t cert_off = rd_be32_u(hdr + 0x10u);
@@ -588,11 +594,17 @@ static void Fh1DecryptLoadedModule(HMODULE hmod)
         uint32_t data_sz = rd_be32_u(hdr + ff_off + o);
         uint32_t zero_sz = rd_be32_u(hdr + ff_off + o + 4u);
         if (data_sz > 0u && (vptr - base_va) + data_sz <= tot_sz) {
-            fh1_aes128_cbc_dec_iv(rk, (uint8_t *)vptr, data_sz & ~15u, iv);
+            for (uint32_t chunk = 0u; chunk < (data_sz & ~15u); chunk += 0x1000u) {
+                uint32_t step = ((data_sz & ~15u) - chunk >= 0x1000u) ? 0x1000u : ((data_sz & ~15u) - chunk);
+                if (fn_MmIsAddressValid((void *)(vptr + chunk))) {
+                    fh1_aes128_cbc_dec_iv(rk, (uint8_t *)(vptr + chunk), step, iv);
+                }
+            }
         }
         vptr += data_sz + zero_sz;
     }
     for (uint32_t a = base_va; a < base_va + tot_sz; a += 32u) {
+        if ((a & 0xFFFu) == 0u && !fn_MmIsAddressValid((void *)a)) { a += 0xFE0u; continue; }
         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(a) : "memory");
     }
     __asm__ volatile ("sync\n\tisync" ::: "memory");
@@ -994,6 +1006,9 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
+            void *p_mmv = 0;
+            XexGetProcedureAddress(krnl, 191 /* MmIsAddressValid */, &p_mmv);
+            fn_MmIsAddressValid = (pfnMmIsAddressValid)p_mmv;
         }
     }
 
