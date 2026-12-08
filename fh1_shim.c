@@ -634,7 +634,7 @@ void Fh1NotifyThreadC(void *param) {
                     extern void *ExAllocatePool(uint32_t size);
                     void *p_exalloc = (void *)ExAllocatePool;
                     uint32_t va_alloc = (uint32_t)ExAllocatePool(0x1000u);
-                    uint32_t pool_base = (va_alloc >= 0x80000000u) ? va_alloc : 0;
+                    uint32_t pool_base = va_alloc;
                     fh1_record_call(0x504F4F4C, pool_base, (uint32_t)p_exalloc, va, hv18_va, va_alloc);
                     if (pool_base && *(volatile uint32_t *)hv18_va == 0x38000018u) {
                         g_hv18_addr = hv18_va;
