@@ -553,6 +553,13 @@ void Fh1EntryProbeC(void) {
     ((void (*)(void))d_ep.trampoline)();
 }
 
+static struct detour d_ep = {0};
+extern void Fh1EntryProbe(void);
+void Fh1EntryProbeC(void) {
+    fh1_record_call(0x45503030u, 0u, 0u, 0u, 0u, 0u);
+    ((void (*)(void))d_ep.trampoline)();
+}
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -560,6 +567,30 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     log_xex_event(0x4C494D47 /* LIMG */, (uint32_t)st, min_ver, name);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
+        uint32_t ldr_va = *(volatile uint32_t *)0x8014CF94u;
+        uint32_t ep_va = 0u, ep_op = 0u;
+        typedef uint32_t (*pfnMmPhys)(void *);
+        HMODULE krnl = 0; void *p_mmp = 0;
+        XexGetModuleHandle("xboxkrnl.exe", &krnl);
+        if (krnl) XexGetProcedureAddress(krnl, 190, &p_mmp);
+        if (ldr_va && p_mmp) {
+            uint32_t lph = ((pfnMmPhys)p_mmp)((void *)ldr_va);
+            if (lph && lph < 0x20000000u) {
+                uint32_t *ldr = (uint32_t *)(0x80000000u | lph);
+                for (int k = 10; k <= 24; k++) {
+                    if (ldr[k] >= 0x82000000u && ldr[k] < 0x84000000u && (ldr[k] & 3u) == 0u) {
+                        uint32_t eph = ((pfnMmPhys)p_mmp)((void *)ldr[k]);
+                        if (eph && eph < 0x20000000u) {
+                            ep_va = ldr[k];
+                            ep_op = *(volatile uint32_t *)(0x80000000u | eph);
+                            detour_install(&d_ep, "Fh1Entry", (void *)ep_va, (const void *)Fh1EntryProbe);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        fh1_record_call(0x45505641u, (uint32_t)st, ldr_va, ep_va, ep_op, 0u);
         uint32_t ep_va = 0u, ep_op = 0u;
         HMODULE h = (mod && *mod) ? *mod : 0;
         if (st >= 0 && h) {
