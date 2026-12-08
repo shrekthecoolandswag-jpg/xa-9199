@@ -673,7 +673,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     uint32_t saved_a2fc = 0u;
     if (is_cd) {
         g_fh1_launched = 1;
-        volatile uint32_t *call_site = (volatile uint32_t *)0x8007A2FCu;
+        volatile uint32_t *call_site = (volatile uint32_t *)0x800BA2FCu;
         uint32_t stub_va = 0x800701E0u;
         uint32_t key_va  = 0x800701F0u;
         volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
@@ -681,7 +681,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
         if ((*call_site & 0xFC000003u) == 0x48000001u) {
             int32_t orig_off = (int32_t)(*call_site & 0x03FFFFFCu);
             if (orig_off & 0x02000000) orig_off |= (int32_t)0xFC000000u;
-            uint32_t orig_aeskey = 0x8007A2FCu + (uint32_t)orig_off;
+            uint32_t orig_aeskey = 0x800BA2FCu + (uint32_t)orig_off;
             k_ptr[0] = 0x36F44C67u;
             k_ptr[1] = 0xC8028540u;
             k_ptr[2] = 0xA38C713Fu;
@@ -692,14 +692,14 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             st_ptr[2] = 0x48000000u | ((uint32_t)tail_rel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(stub_va) : "memory");
             saved_a2fc = *call_site;
-            int32_t nrel = (int32_t)(stub_va - 0x8007A2FCu);
+            int32_t nrel = (int32_t)(stub_va - 0x800BA2FCu);
             *call_site = 0x48000001u | ((uint32_t)nrel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
         }
     }
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
     if (saved_a2fc != 0u) {
-        volatile uint32_t *call_site = (volatile uint32_t *)0x8007A2FCu;
+        volatile uint32_t *call_site = (volatile uint32_t *)0x800BA2FCu;
         *call_site = saved_a2fc;
         __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
     }
