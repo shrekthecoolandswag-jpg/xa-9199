@@ -640,6 +640,20 @@ static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
     flush_log_to_hdd();
 }
 
+static struct detour d_startexec = {0};
+extern NTSTATUS Fh1StartExecHook(HMODULE mod);
+NTSTATUS Fh1StartExecHookC(HMODULE mod)
+{
+    typedef NTSTATUS (*fn_t)(HMODULE);
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
+    if (g_fh1_launched || tid == 0x4D5309C9u) {
+        fh1_decrypt_pal_image_direct(0x82A6FBC0u);
+    }
+    flush_log_to_hdd();
+    return ((fn_t)d_startexec.trampoline)(mod);
+}
+
 static struct detour d_thread = {0};
 extern NTSTATUS Fh1ThreadHook(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2);
 NTSTATUS Fh1ThreadHookC(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2) {
@@ -1003,6 +1017,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, 409 /* XexLoadExecutable */, &p_le);
         if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
         if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
+        void *p_se = 0; XexGetProcedureAddress(krnl, 416 /* XexStartExecutable */, &p_se); if (p_se) detour_install(&d_startexec, "XexStartExecutable", p_se, Fh1StartExecHook);
         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000, g_krnl_stub_table);
     }
 
