@@ -215,10 +215,6 @@ static uint32_t g_krnl_xex_exp[11 + 900] = {1};
 static uint32_t g_xam_xex_exp[11 + 3000] = {1};
 
 static volatile uint32_t *va_to_kptr(uint32_t va) {
-    if (g_pfn_mmp) {
-        uint32_t ph = g_pfn_mmp((void *)va);
-        if (ph && ph < 0x20000000u) return (volatile uint32_t *)(0x80000000u | ph);
-    }
     return (volatile uint32_t *)va;
 }
 
@@ -231,7 +227,7 @@ static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, ui
     uint32_t sec_info = (hdr_ptr >= 0x80000000u) ? *(volatile uint32_t *)(hdr_ptr + 0x10u) : 0u;
     uint32_t old_exp_va = (sec_info >= 0x80000000u) ? *(volatile uint32_t *)(sec_info + 0x160u) : 0u;
     if (is_xam) fh1_record_call(0x58414D45u, mod_ptr, image_base, hdr_ptr, sec_info, old_exp_va);
-    if (hdr_ptr < 0x80000000u || sec_info < 0x80000000u || old_exp_va < 0x80000000u) return 0;
+    if (hdr_ptr < 0x10000u || sec_info < 0x10000u || old_exp_va < 0x80000000u) return 0;
     const volatile uint32_t *old_exp = (const volatile uint32_t *)old_exp_va;
     uint32_t orig_cnt = old_exp[0x24u / 4u];
     uint32_t base_ord = old_exp[0x28u / 4u];
