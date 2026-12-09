@@ -752,6 +752,7 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     uint32_t saved_6870 = 0u;
     if (min_ver == 0xFFFE07D1u || (name && name[0] == 'D' && name[1] == 'A' && name[2] == 'S' && name[3] == 'H')) {
         name = "\\Device\\CdRom0\\default.xex";
+        flags = 0x00000008u;
         min_ver = 0u;
         g_fh1_launched = 1;
         volatile uint32_t *call_site = (volatile uint32_t *)0x80076870u;
