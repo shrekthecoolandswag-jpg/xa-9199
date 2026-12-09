@@ -555,8 +555,11 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
             fh1_record_call(0x44454352u, buf_va, r4, w0, *(volatile uint32_t *)buf_va, r5);
         }
     }
-    if (is_xex2 || patched || res != 0) {
-        fh1_record_call(0x48563138 /* HV18 */, res, (uint32_t)patched, r3, r4, r5);
+    static uint32_t hv18_seen = 0u;
+    if (hv18_seen < 12u || is_xex2 || patched || res != 0) {
+        hv18_seen++;
+        uint32_t w0_diag = ((buf_va >= 0x80000000u && buf_va < 0xC0000000u && (buf_va & 3u) == 0u) ? *(volatile uint32_t *)buf_va : 0xBAD00000u);
+        fh1_record_call(0x48563138 /* HV18 */, res, w0_diag, r3, r4, r5);
     }
     return res;
 }
@@ -1102,6 +1105,24 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
+    if ((uint32_t)st == 0xC000012Bu && name && name[0] == 'g' && name[5] == 'X') {
+        const char *p1 = "\\??\\game:\\XMediaFacade_default.xex";
+        const char *p2 = "\\Device\\CdRom0\\XMediaFacade_default.xex";
+        uint32_t st1 = 0, st2 = 0;
+        for (int k = 0; k < 2; k++) {
+            const char *tp = k ? p2 : p1;
+            uint16_t len = (uint16_t)__builtin_strlen(tp);
+            ANSI_STRING as = { len, (uint16_t)(len + 1), (char *)tp };
+            OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
+            IO_STATUS_BLOCK iosb = {0};
+            HANDLE fh = NULL;
+            const uint32_t oargs[9] = { (uint32_t)&fh, 0x80100000u, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80u, 7u, 1u, 0x60u };
+            uint32_t ost = xa_kcall9(oargs, (void *)NtCreateFile);
+            if ((int32_t)ost >= 0 && fh) NtClose(fh);
+            if (k == 0) st1 = ost; else st2 = ost;
+        }
+        fh1_record_call(0x4F50454Eu /* OPEN */, st1, st2, (uint32_t)mod, flags, min_ver);
+    }
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
@@ -1260,6 +1281,18 @@ void Fh1NotifyThreadC(void *param) {
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(p_rev) : "memory");
             fh1_record_call(0x52455646 /* REVF */, va, p_rev[0], p_rev[1], 0, 0);
             break;
+        }
+    }
+    for (uint32_t va = 0x80060000u, s18 = 0, e12b = 0; va < 0x8012FFF8u; va += 4) {
+        volatile uint32_t *pk = (volatile uint32_t *)va;
+        uint32_t w0 = pk[0], w1 = pk[1];
+        if (w0 == 0x38000018u && s18 < 6u) {
+            fh1_record_call(0x48563853u /* HV8S */, va, w1, pk[2], pk[-1], 0u);
+            s18++;
+        }
+        if (((w0 & 0xFC1FFFFFu) == 0x3C00C000u) && ((w1 & 0xFC00FFFFu) == 0x6000012Bu || (w1 & 0xFC00FFFFu) == 0x3800012Bu) && e12b < 6u) {
+            fh1_record_call(0x45313242u /* E12B */, va, w0, w1, 0u, 0u);
+            e12b++;
         }
     }
 
