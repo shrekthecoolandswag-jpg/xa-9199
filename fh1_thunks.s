@@ -26,8 +26,6 @@
     NV64_THUNK Fh1SysFlushThread, Fh1SysFlushThreadC
     NV64_THUNK Fh1CrashFlush, Fh1CrashFlushC
     NV64_THUNK Fh1StartExecHook, Fh1StartExecHookC
-    NV64_THUNK Fh1RaiseExcpHook, Fh1RaiseExcpHookC
-    NV64_THUNK Fh1TermTitleHook, Fh1TermTitleHookC
     NV64_THUNK Fh1LaunchTitleHook, Fh1LaunchTitleHookC
     NV64_THUNK Fh1ThreadHook, Fh1ThreadHookC
     NV64_THUNK Fh1Thread255Hook, Fh1Thread255HookC

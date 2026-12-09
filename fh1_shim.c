@@ -660,31 +660,6 @@ static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
     flush_log_to_hdd();
 }
 
-static struct detour d_raise = {0};
-extern void Fh1RaiseExcpHook(void *excp_rec);
-void Fh1RaiseExcpHookC(void *excp_rec)
-{
-    typedef void (*fn_t)(void *);
-    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    if (tid == 0x4D5309C9u && (uint32_t)(uintptr_t)excp_rec >= 0x70000000u) {
-        volatile uint32_t *er = (volatile uint32_t *)excp_rec;
-        fh1_record_call(0x45584350 /* EXCP */, er[0], er[3], er[4], er[5], er[6]);
-        flush_log_to_hdd();
-    }
-    ((fn_t)d_raise.trampoline)(excp_rec);
-}
-
-static struct detour d_term = {0};
-extern void Fh1TermTitleHook(uint32_t code);
-void Fh1TermTitleHookC(uint32_t code)
-{
-    typedef void (*fn_t)(uint32_t);
-    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    fh1_record_call(0x5445524D /* TERM */, code, tid, 0u, 0u, 0u);
-    flush_log_to_hdd();
-    ((fn_t)d_term.trampoline)(code);
-}
-
 static struct detour d_startexec = {0};
 extern NTSTATUS Fh1StartExecHook(HMODULE mod);
 NTSTATUS Fh1StartExecHookC(HMODULE mod)
@@ -1070,12 +1045,10 @@ void Fh1NotifyThreadC(void *param) {
         if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
         if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
         void *p_se = 0; XexGetProcedureAddress(krnl, 416 /* XexStartExecutable */, &p_se); if (p_se) detour_install(&d_startexec, "XexStartExecutable", p_se, Fh1StartExecHook);
-        void *p_re = 0; XexGetProcedureAddress(krnl, 304 /* RtlRaiseException */, &p_re); if (p_re) detour_install(&d_raise, "RtlRaiseException", p_re, Fh1RaiseExcpHook);
         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000, g_krnl_stub_table);
     }
 
     if (xam) {
-        void *p_tt = 0; XexGetProcedureAddress(xam, 425 /* XamLoaderTerminateTitle */, &p_tt); if (p_tt) detour_install(&d_term, "XamLoaderTerminateTitle", p_tt, Fh1TermTitleHook);
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
         uint32_t xam_size = *(volatile uint32_t *)((uint8_t *)xam + 0x20);
         g_xam_base = xam_base;
