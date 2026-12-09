@@ -224,8 +224,8 @@ static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, ui
         return 0;
     }
     uint32_t hdr_ptr = *(volatile uint32_t *)(mod_ptr + 0x58u);
-    uint32_t sec_info = (hdr_ptr >= 0x80000000u) ? *(volatile uint32_t *)(hdr_ptr + 0x10u) : 0u;
-    uint32_t old_exp_va = (sec_info >= 0x80000000u) ? *(volatile uint32_t *)(sec_info + 0x160u) : 0u;
+    uint32_t sec_info = (hdr_ptr >= 0x10000u) ? *(volatile uint32_t *)(hdr_ptr + 0x10u) : 0u;
+    uint32_t old_exp_va = (sec_info >= 0x10000u) ? *(volatile uint32_t *)(sec_info + 0x160u) : 0u;
     if (is_xam) fh1_record_call(0x58414D45u, mod_ptr, image_base, hdr_ptr, sec_info, old_exp_va);
     if (hdr_ptr < 0x10000u || sec_info < 0x10000u || old_exp_va < 0x80000000u) return 0;
     const volatile uint32_t *old_exp = (const volatile uint32_t *)old_exp_va;
@@ -322,7 +322,11 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
                 bad++; continue;
             }
             uint32_t ph0 = g_pfn_mmp ? g_pfn_mmp((void *)va) : 0u;
-            volatile uint32_t *p0 = (ph0 && ph0 < 0x20000000u) ? (volatile uint32_t *)(0x80000000u | ph0) : (volatile uint32_t *)va;
+            if (g_pfn_mmp && (!ph0 || ph0 >= 0x20000000u)) {
+                if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; fb_ph = ph0; }
+                bad++; continue;
+            }
+            volatile uint32_t *p0 = (volatile uint32_t *)va;
             uint32_t w0 = *p0;
             uint32_t type = w0 >> 24;
             uint32_t lib  = (w0 >> 16) & 0xFFu;
