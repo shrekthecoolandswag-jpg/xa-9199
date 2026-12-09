@@ -1295,15 +1295,25 @@ void Fh1NotifyThreadC(void *param) {
             break;
         }
     }
-    for (uint32_t va = 0x80040000u, s18 = 0, e12b = 0; va < 0x8012FFF8u; va += 4) {
+    uint32_t pe_end = 0x80130000u;
+    {
+        volatile uint8_t *kb = (volatile uint8_t *)0x80040000u;
+        uint32_t lfa = (uint32_t)kb[0x3C] | ((uint32_t)kb[0x3D]<<8) | ((uint32_t)kb[0x3E]<<16) | ((uint32_t)kb[0x3F]<<24);
+        if (lfa < 0x800u && kb[lfa] == 'P' && kb[lfa+1] == 'E') {
+            uint32_t soi = (uint32_t)kb[lfa+0x50] | ((uint32_t)kb[lfa+0x51]<<8) | ((uint32_t)kb[lfa+0x52]<<16) | ((uint32_t)kb[lfa+0x53]<<24);
+            if (soi > 0x80000u && soi < 0x400000u) pe_end = 0x80040000u + soi;
+        }
+    }
+    for (uint32_t va = 0x80040000u, s18 = 0, e12b = 0; va < pe_end - 16u; va += 4) {
         volatile uint32_t *pk = (volatile uint32_t *)va;
         uint32_t w0 = pk[0], w1 = pk[1];
         if (w0 == 0x38000018u && s18 < 6u) {
             fh1_record_call(0x48563853u /* HV8S */, va, w1, pk[2], pk[-1], 0u);
             s18++;
         }
-        if ((w0 == 0xC000012Bu || (w0 & 0xFC00FFFFu) == 0x3800012Bu || (w0 & 0xFC00FFFFu) == 0x6000012Bu) && e12b < 10u) {
-            fh1_record_call(0x45313242u /* E12B */, va, w0, w1, pk[-1], 0u);
+        if ((w0 == 0xC000012Bu || (w0 & 0xFC00FFFFu) == 0x3800012Bu || (w0 & 0xFC00FFFFu) == 0x6000012Bu ||
+             ((w0 & 0xFC1FFFFFu) == 0x3C008004u && ((w1 & 0xFFFFu) == 0x2028u || (pk[2] & 0xFFFFu) == 0x2028u || (pk[3] & 0xFFFFu) == 0x2028u))) && e12b < 10u) {
+            fh1_record_call(0x45313242u /* E12B */, va, w0, w1, pk[2], 0u);
             e12b++;
         }
     }
@@ -1312,6 +1322,27 @@ void Fh1NotifyThreadC(void *param) {
         void *p_li = 0, *p_le = 0;
         XexGetProcedureAddress(krnl, 408 /* XexLoadImage */, &p_li);
         XexGetProcedureAddress(krnl, 409 /* XexLoadExecutable */, &p_le);
+        if (p_le) {
+            volatile uint32_t *pw = (volatile uint32_t *)p_le;
+            uint32_t sub = 0u;
+            for (uint32_t i = 0; i < 40u; i += 4u) {
+                fh1_record_call(0x4B343039u /* K409 */, (uint32_t)p_le + i * 4u, pw[i], pw[i+1], pw[i+2], pw[i+3]);
+            }
+            for (uint32_t i = 0; i < 40u; i++) {
+                uint32_t wi = pw[i];
+                if ((wi >> 26) == 18u && (wi & 3u) <= 1u) {
+                    int32_t li = (int32_t)(wi & 0x03FFFFFCu);
+                    if (li & 0x02000000) li -= 0x04000000;
+                    if (li > 0x40 || li < -0x40) { sub = (uint32_t)p_le + i * 4u + (uint32_t)li; break; }
+                }
+            }
+            if (sub >= 0x80040000u && sub < 0x80180000u) {
+                volatile uint32_t *ps = (volatile uint32_t *)sub;
+                for (uint32_t i = 0; i < 120u; i += 4u) {
+                    fh1_record_call(0x584C4931u /* XLI1 */, sub + i * 4u, ps[i], ps[i+1], ps[i+2], ps[i+3]);
+                }
+            }
+        }
         if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
         if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
         void *p_se = 0; XexGetProcedureAddress(krnl, 416 /* XexStartExecutable */, &p_se); if (p_se) detour_install(&d_startexec, "XexStartExecutable", p_se, Fh1StartExecHook);
