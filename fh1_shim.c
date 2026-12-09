@@ -1010,6 +1010,27 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
         uint32_t ep_op0 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC0u : 0u;
         uint32_t ep_op1 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC4u : 0u;
         fh1_record_call(0x50454550 /* PEEP */, ph0, phep, w_base, ep_op0, ep_op1);
+
+        /* 1. Neutralize 0x82c0adb8 (central dirty-disc halt helper) -> li r3, 0; blr */
+        uint32_t ph_fb = g_pfn_mmp((void *)0x82C0ADB8u);
+        if (ph_fb && ph_fb < 0x20000000u) {
+            volatile uint32_t *p_fb = (volatile uint32_t *)(0x80000000u | ph_fb);
+            p_fb[0] = 0x38600000u; /* li r3, 0 */
+            p_fb[1] = 0x4E800020u; /* blr */
+            flush_icache_word(&p_fb[0]);
+            flush_icache_word(&p_fb[1]);
+        }
+
+        /* 2. Patch 0x82481324 (XMediaFacade null check) -> b 0x82481330; nop */
+        uint32_t ph_xm = g_pfn_mmp((void *)0x82481324u);
+        if (ph_xm && ph_xm < 0x20000000u) {
+            volatile uint32_t *p_xm = (volatile uint32_t *)(0x80000000u | ph_xm);
+            p_xm[0] = 0x4800000Cu; /* b 0x82481330 (take success path) */
+            p_xm[1] = 0x60000000u; /* nop */
+            flush_icache_word(&p_xm[0]);
+            flush_icache_word(&p_xm[1]);
+            fh1_record_call(0x534B4950u /* SKIP */, 0x82481324u, p_xm[0], p_xm[1], ph_fb, 0u);
+        }
         flush_log_to_hdd();
     }
     return ((fn_t)d_startexec.trampoline)(mod);
@@ -1103,38 +1124,16 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
+    /* Intercept Facade modules (XMediaFacade, SpeechFacade) -> return success with valid game module handle */
+    if (name && (name[0] == 'g' || name[0] == '\\') && 
+        (__builtin_strstr(name, "Facade") != 0 || __builtin_strstr(name, "facade") != 0)) {
+        if (mod) *(uint32_t *)mod = 0x82000000u;
+        if (min_ver >= 0x80000000u) *(uint32_t *)min_ver = 0x82000000u;
+        log_xex_event(0x4C455845 /* LEXE */, 0u, 0u, name);
+        return 0;
+    }
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
-    if ((uint32_t)st == 0xC000012Bu && name && name[0] == 'g' && name[1] == 'a' && name[2] == 'm' && name[3] == 'e' && name[4] == ':' && name[5] == '\\') {
-        char alt[128];
-        const char *pfx = "\\Device\\CdRom0\\";
-        int ai = 0;
-        for (int j = 0; pfx[j]; j++) alt[ai++] = pfx[j];
-        for (int j = 6; name[j] && ai < 126; j++) alt[ai++] = name[j];
-        alt[ai] = 0;
-        if (name[6] == 'X') {
-            const char *p1 = "\\??\\game:\\XMediaFacade_default.xex";
-            uint32_t st1 = 0, st2 = 0;
-            for (int k = 0; k < 2; k++) {
-                const char *tp = k ? alt : p1;
-                uint16_t len = (uint16_t)__builtin_strlen(tp);
-                ANSI_STRING as = { len, (uint16_t)(len + 1), (char *)tp };
-                OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
-                IO_STATUS_BLOCK iosb = {0};
-                HANDLE fh = NULL;
-                const uint32_t oargs[9] = { (uint32_t)&fh, 0x80100000u, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80u, 7u, 1u, 0x60u };
-                uint32_t ost = xa_kcall9(oargs, (void *)NtCreateFile);
-                if ((int32_t)ost >= 0 && fh) NtClose(fh);
-                if (k == 0) st1 = ost; else st2 = ost;
-            }
-            NTSTATUS st_r = ((fn_t)d_loadexec.trampoline)(alt, mod, flags, min_ver);
-            fh1_record_call(0x4F50454Eu /* OPEN */, st1, st2, (uint32_t)st_r, (uint32_t)mod, flags);
-            if ((int32_t)st_r >= 0) st = st_r;
-        } else {
-            NTSTATUS st_r = ((fn_t)d_loadexec.trampoline)(alt, mod, flags, min_ver);
-            if ((int32_t)st_r >= 0) st = st_r;
-        }
-    }
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
