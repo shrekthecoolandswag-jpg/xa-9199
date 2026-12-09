@@ -1119,6 +1119,29 @@ void Fh1NotifyThreadC(void *param) {
                             }
                             pool[9u + n18 + i] = w;
                         }
+                        uint32_t idx = 9u + n18 + n17;
+                        if (idx + 26u <= 95u) {
+                            uint32_t tls_alloc_va = pool_base + idx * 4u;
+                            uint32_t tls_set_va   = tls_alloc_va + 9u * 4u;
+                            uint32_t tls_get_va   = tls_alloc_va + 18u * 4u;
+                            pool[idx + 0]  = 0x816D00FCu; pool[idx + 1]  = 0x280B0040u; pool[idx + 2]  = 0x40800014u;
+                            pool[idx + 3]  = 0x394B0001u; pool[idx + 4]  = 0x914D00FCu; pool[idx + 5]  = 0x7D635B78u;
+                            pool[idx + 6]  = 0x4E800020u; pool[idx + 7]  = 0x3860FFFFu; pool[idx + 8]  = 0x4E800020u;
+                            pool[idx + 9]  = 0x28030040u; pool[idx + 10] = 0x40800018u; pool[idx + 11] = 0x5463103Au;
+                            pool[idx + 12] = 0x7C6D1A14u; pool[idx + 13] = 0x90830100u; pool[idx + 14] = 0x38600001u;
+                            pool[idx + 15] = 0x4E800020u; pool[idx + 16] = 0x38600000u; pool[idx + 17] = 0x4E800020u;
+                            pool[idx + 18] = 0x28030040u; pool[idx + 19] = 0x40800014u; pool[idx + 20] = 0x5463103Au;
+                            pool[idx + 21] = 0x7C6D1A14u; pool[idx + 22] = 0x80630100u; pool[idx + 23] = 0x4E800020u;
+                            pool[idx + 24] = 0x38600000u; pool[idx + 25] = 0x4E800020u;
+                            for (uint32_t o = 798u; o <= 860u; o++) g_krnl_stub_table[o - 1u] = 0x80070034u;
+                            g_krnl_stub_table[798u] = tls_alloc_va;
+                            g_krnl_stub_table[802u] = tls_set_va;
+                            g_krnl_stub_table[803u] = tls_get_va;
+                            volatile uint32_t *eat = (volatile uint32_t *)0x800406C8u;
+                            if (g_fh1_log.krnl_orig_max == 797u) {
+                                expand_krnl_eat_inplace(0x80040000u, g_krnl_stub_table);
+                            }
+                        }
                         for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                     }
