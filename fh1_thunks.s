@@ -85,77 +85,7 @@ Fh1Hv18Impl:
     sc
     blr
 
-    .text
-    .globl Fh1Hv17Impl
-    .p2align 2
-Fh1Hv17Impl:
-    mflr 12
-    stwu 1, -32(1)
-    stw 12, 28(1)
-    stw 29, 16(1)
-    stw 30, 20(1)
-    stw 31, 24(1)
-    mr 31, 3
-    mr 30, 4
-    mr 29, 5
-    li 0, 0x17
-    sc
-    cmpwi 3, 0
-    bge 9f
-    rlwinm 11, 29, 0, 16, 31
-    bl 0f
-    .long g_hv17_cnt
-    .long g_hv17_ords
-0:
-    mflr 12
-    lwz 9, 4(12)
-    lwz 12, 0(12)
-    lwz 10, 0(12)
-    cmplwi 10, 64
-    bge 1f
-    slwi 8, 10, 2
-    stwx 11, 9, 8
-    addi 10, 10, 1
-    stw 10, 0(12)
-1:
-    cmplwi 11, 799
-    li 5, 399
-    beq 4f
-    cmplwi 11, 803
-    li 5, 400
-    beq 4f
-    cmplwi 11, 804
-    li 5, 401
-    beq 4f
-    b 5f
-4:
-    rlwimi 5, 29, 0, 0, 15
-    mr 3, 31
-    mr 4, 30
-    li 0, 0x17
-    sc
-    b 9f
-5:
-    li 12, 0x0050
-    cmplwi 11, 845
-    beq 8f
-    li 12, 0x0058
-    cmplwi 11, 2181
-    beq 8f
-    li 12, 0x0034
-8:
-    oris 12, 12, 0x8007
-    oris 30, 30, 0x8000
-    stw 12, 0(30)
-    li 3, 0
-9:
-    lwz 12, 28(1)
-    mtlr 12
-    lwz 29, 16(1)
-    lwz 30, 20(1)
-    lwz 31, 24(1)
-    addi 1, 1, 32
-    blr
+    NV64_THUNK Fh1Hv17Impl, Fh1Hv17HookC
 
     .text
     .globl xa_trampolines
