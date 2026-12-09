@@ -1532,9 +1532,6 @@ static uint32_t Fh1XMediaFacadeStubC(uint32_t r3, uint32_t r4, uint32_t r5, uint
 }
 
 /* Populate 64 vtable entries pointing to our success stub */
-static uint32_t fh1_xmedia_vtable[64] = {
-    [0 ... 63] = (uint32_t)(uintptr_t)Fh1XMediaFacadeStubC
-};
 
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
