@@ -649,6 +649,21 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
     fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
     if (g_fh1_launched || tid == 0x4D5309C9u) {
         fh1_decrypt_pal_image_direct(0x82A6FBC0u);
+        uint8_t *pe = (uint8_t *)0x82000000u;
+        uint32_t lfa = (uint32_t)pe[0x3C] | ((uint32_t)pe[0x3D]<<8) | ((uint32_t)pe[0x3E]<<16) | ((uint32_t)pe[0x3F]<<24);
+        uint32_t real_ep = 0u, ep_op0 = 0u, ep_op1 = 0u;
+        uint32_t mod_ep = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x1Cu) : 0u;
+        if (lfa < 0x800u && pe[lfa] == 'P' && pe[lfa+1] == 'E') {
+            uint32_t rva = (uint32_t)pe[lfa+0x28] | ((uint32_t)pe[lfa+0x29]<<8) | ((uint32_t)pe[lfa+0x2A]<<16) | ((uint32_t)pe[lfa+0x2B]<<24);
+            real_ep = 0x82000000u + rva;
+            ep_op0 = *(volatile uint32_t *)real_ep;
+            ep_op1 = *(volatile uint32_t *)(real_ep + 4u);
+            if (mod && (mod_ep == 0u || *(volatile uint32_t *)mod_ep == 0u)) {
+                *(volatile uint32_t *)((uint8_t *)mod + 0x1Cu) = real_ep;
+                __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"((uint8_t *)mod + 0x1Cu) : "memory");
+            }
+        }
+        fh1_record_call(0x50454550 /* PEEP */, mod_ep, real_ep, ep_op0, ep_op1, lfa);
     }
     flush_log_to_hdd();
     return ((fn_t)d_startexec.trampoline)(mod);
