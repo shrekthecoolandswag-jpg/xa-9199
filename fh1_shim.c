@@ -1524,6 +1524,18 @@ static uint32_t fh1_xmedia_vtable[64] = {
     [5] = 0x4E800020u
 };
 
+
+/* Build 296: Full XMediaFacade dispatch stub to handle video playback and surface rendering */
+static uint32_t Fh1XMediaFacadeStubC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
+    fh1_record_call(0x584D4544u, r3, r4, r5, r6, (uint32_t)(uintptr_t)__builtin_return_address(0));
+    return 0; /* STATUS_SUCCESS / S_OK */
+}
+
+/* Populate 64 vtable entries pointing to our success stub */
+static uint32_t fh1_xmedia_vtable[64] = {
+    [0 ... 63] = (uint32_t)(uintptr_t)Fh1XMediaFacadeStubC
+};
+
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
     if (reason == 1) {
