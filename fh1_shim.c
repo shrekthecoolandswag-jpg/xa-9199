@@ -1181,6 +1181,7 @@ void Fh1NotifyThreadC(void *param) {
                                 int32_t bli = (int32_t)(bw & 0x03FFFFFCu);
                                 if (bli & 0x02000000) bli -= 0x04000000;
                                 uint32_t dbgk_tgt = (uint32_t)pbl + (uint32_t)bli;
+                                volatile uint32_t *pool = (volatile uint32_t *)pool_base;
                                 uint32_t ex_stub = pool_base + 59u * 4u; /* +0xEC = 0x8007011C (15 words, fits <= 95!) */
                                 pool[59] = 0x8143000Cu; /* lwz r10, 0x0C(r3) (ExceptionAddress) */
                                 pool[60] = 0x3D608200u; /* lis r11, 0x8200 */
