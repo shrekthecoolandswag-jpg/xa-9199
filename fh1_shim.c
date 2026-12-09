@@ -1127,8 +1127,10 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     /* Intercept Facade modules (XMediaFacade, SpeechFacade) -> return success with valid game module handle */
     if (name && (name[0] == 'g' || name[0] == '\\') && 
         (__builtin_strstr(name, "Facade") != 0 || __builtin_strstr(name, "facade") != 0)) {
-        if (mod) *(uint32_t *)mod = 0x82000000u;
-        if (min_ver >= 0x80000000u) *(uint32_t *)min_ver = 0x82000000u;
+        /* In XexLoadImage (ORD 409), r6 (min_ver parameter slot) is the PHANDLE out_mod! */
+        if (min_ver && min_ver >= 0x10000u && (min_ver & 3u) == 0u) {
+            *(uint32_t *)min_ver = 0x82000000u;
+        }
         log_xex_event(0x4C455845 /* LEXE */, 0u, 0u, name);
         return 0;
     }
