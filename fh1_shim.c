@@ -1507,6 +1507,17 @@ uint32_t fh1_tls_get(uint32_t idx) {
     return (idx < 64u) ? g_fh1_tls_vals[idx] : 0u;
 }
 
+
+/* Mock Vtable for XMediaFacade (0x82000000) to allow intro videos to play without hanging */
+static uint32_t fh1_xmedia_vtable[64] = {
+    [0] = 0x48000020u, /* blr (success) */
+    [1] = 0x48000020u,
+    [2] = 0x48000020u,
+    [3] = 0x48000020u,
+    [4] = 0x38600000u, /* li r3, 0; blr */
+    [5] = 0x4E800020u
+};
+
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
     if (reason == 1) {
