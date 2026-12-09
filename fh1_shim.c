@@ -212,7 +212,7 @@ volatile uint32_t g_hv17_ords[64] = {0};
 volatile uint32_t g_hv17_cnt = 0;
 static uint32_t g_xam_2181_va = VA_XAM_2181;
 static uint32_t g_krnl_xex_exp[11 + 900] = {1};
-static uint32_t g_xam_xex_exp[11 + 2500] = {1};
+static uint32_t g_xam_xex_exp[11 + 3000] = {1};
 
 static volatile uint32_t *va_to_kptr(uint32_t va) {
     if (g_pfn_mmp) {
@@ -224,7 +224,9 @@ static volatile uint32_t *va_to_kptr(uint32_t va) {
 
 static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, uint32_t *new_exp, uint32_t new_max, int is_xam) {
     if (!mod_ptr || !image_base) return 0;
-    uint32_t sec_info = *(volatile uint32_t *)(mod_ptr + 0x10u);
+    uint32_t hdr_ptr = *(volatile uint32_t *)(mod_ptr + 0x58u);
+    if (hdr_ptr < 0x80000000u) return 0;
+    uint32_t sec_info = *(volatile uint32_t *)(hdr_ptr + 0x10u);
     if (sec_info < 0x80000000u) return 0;
     uint32_t old_exp_va = *(volatile uint32_t *)(sec_info + 0x160u);
     if (old_exp_va < 0x80000000u) return 0;
@@ -295,7 +297,9 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
         fh1_record_call(0x48563137u, (uint32_t)res, r3, r4, r5, 0u);
         return (uint32_t)res;
     }
-    const volatile uint8_t *imp = (const volatile uint8_t *)(0x80000000u | r4);
+    const volatile uint8_t *imp = (r4 <= 0xFFFFu)
+        ? (const volatile uint8_t *)(0x8E050000u + r4)
+        : (const volatile uint8_t *)(0x80000000u | r4);
     uint16_t cnt = ((uint16_t)imp[0x22] << 8) | imp[0x23];
     const volatile uint32_t *recs = (const volatile uint32_t *)(imp + 0x24);
     const volatile uint32_t *exp_hdr = (const volatile uint32_t *)r5;
@@ -1136,7 +1140,7 @@ void Fh1NotifyThreadC(void *param) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
         }
-        g_fh1_log.xam_orig_max = expand_xex_sec_exports((uint32_t)(uintptr_t)xam, xam_base, g_xam_xex_exp, 2500u, 1);
+        g_fh1_log.xam_orig_max = expand_xex_sec_exports((uint32_t)(uintptr_t)xam, xam_base, g_xam_xex_exp, 3000u, 1);
     }
 
     if (krnl) {
