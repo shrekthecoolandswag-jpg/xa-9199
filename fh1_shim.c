@@ -666,6 +666,8 @@ NTSTATUS Fh1Thread255HookC(void *r3, uint32_t r4, void *r5, void *r6, void *r7, 
     return ((fn_t255_t)d_thread255.trampoline)(r3, r4, r5, r6, r7, r8, r9);
 }
 
+static uint32_t g_hv16_stub[32] __attribute__((section(".text"), aligned(32)));
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -674,38 +676,35 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (is_cd) {
         g_fh1_launched = 1;
         volatile uint32_t *call_site = (volatile uint32_t *)0x80076870u;
-        uint32_t stub_va = 0x800701E0u;
-        volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
+        uint32_t tramp_va = 0x80070150u;
+        volatile uint32_t *tr_ptr = (volatile uint32_t *)tramp_va;
+        volatile uint32_t *st_ptr = (volatile uint32_t *)g_hv16_stub;
         if (*call_site == 0x4BFFF9B9u) {
-            /* Pure leaf stub at 0x800701E0:
-               +0x00: mflr r12
-               +0x04: bl 0x80076228 (HvxImageXex2Load)
-               +0x08: lwz r11, 0x10(r29) (XEX_SECURITY_INFO)
-               +0x0C: cmplwi r11, 0
-               +0x10: beq +0x2C (skip if null)
-               +0x14..0x30: load 36F44C67 C8028540 A38C713F 41AF880A into 0x150..0x15C(r11)
-               +0x34: addi r11, r11, 0x150; dcbst 0, r11; sync
-               +0x40: mtlr r12; blr */
-            st_ptr[0]  = 0x7FE802A6u; /* mflr r12 */
-            int32_t rel_hv = (int32_t)(0x80076228u - (stub_va + 4u));
-            st_ptr[1]  = 0x48000001u | ((uint32_t)rel_hv & 0x03FFFFFCu);
-            st_ptr[2]  = 0x817D0010u; /* lwz r11, 0x10(r29) */
-            st_ptr[3]  = 0x280B0000u; /* cmplwi r11, 0 */
-            st_ptr[4]  = 0x4182002Cu; /* beq +0x2c -> +0x40 */
-            st_ptr[5]  = 0x3D4036F4u; st_ptr[6]  = 0x614A4C67u; st_ptr[7]  = 0x914B0150u;
-            st_ptr[8]  = 0x3D40C802u; st_ptr[9]  = 0x614A8540u; st_ptr[10] = 0x914B0154u;
-            st_ptr[11] = 0x3D40A38Cu; st_ptr[12] = 0x614A713Fu; st_ptr[13] = 0x914B0158u;
-            st_ptr[14] = 0x3D4041AFu; st_ptr[15] = 0x614A880Au; st_ptr[16] = 0x914B015Cu;
-            st_ptr[17] = 0x396B0150u; /* addi r11, r11, 0x150 */
-            st_ptr[18] = 0x7C00586Cu; /* dcbst 0, r11 */
-            st_ptr[19] = 0x7C0004ACu; /* sync */
-            st_ptr[20] = 0x7FE803A6u; /* mtlr r12 */
-            st_ptr[21] = 0x4E800020u; /* blr */
-            for (uint32_t off = 0; off < 96u; off += 32u)
-                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(stub_va + off) : "memory");
+            uint32_t dst = (uint32_t)(uintptr_t)g_hv16_stub;
+            tr_ptr[0] = 0x3D600000u | ((dst >> 16) & 0xFFFFu);
+            tr_ptr[1] = 0x616B0000u | (dst & 0xFFFFu);
+            tr_ptr[2] = 0x7D6903A6u;
+            tr_ptr[3] = 0x4E800420u;
+            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(tramp_va) : "memory");
+            st_ptr[0]  = 0x7FE802A6u;
+            st_ptr[1]  = 0x3D608007u; st_ptr[2]  = 0x616B6228u; st_ptr[3]  = 0x7D6903A6u; st_ptr[4]  = 0x4E800421u;
+            st_ptr[5]  = 0x817D0010u;
+            st_ptr[6]  = 0x280B0000u;
+            st_ptr[7]  = 0x41820040u;
+            st_ptr[8]  = 0x3D4036F4u; st_ptr[9]  = 0x614A4C67u; st_ptr[10] = 0x914B0150u;
+            st_ptr[11] = 0x3D40C802u; st_ptr[12] = 0x614A8540u; st_ptr[13] = 0x914B0154u;
+            st_ptr[14] = 0x3D40A38Cu; st_ptr[15] = 0x614A713Fu; st_ptr[16] = 0x914B0158u;
+            st_ptr[17] = 0x3D4041AFu; st_ptr[18] = 0x614A880Au; st_ptr[19] = 0x914B015Cu;
+            st_ptr[20] = 0x396B0150u;
+            st_ptr[21] = 0x7C00586Cu;
+            st_ptr[22] = 0x7C0004ACu;
+            st_ptr[23] = 0x7FE803A6u;
+            st_ptr[24] = 0x4E800020u;
+            for (uint32_t off = 0; off < 128u; off += 32u)
+                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(dst + off) : "memory");
             __asm__ volatile ("sync\n\tisync" ::: "memory");
             saved_6870 = *call_site;
-            int32_t nrel = (int32_t)(stub_va - 0x80076870u);
+            int32_t nrel = (int32_t)(tramp_va - 0x80076870u);
             *call_site = 0x48000001u | ((uint32_t)nrel & 0x03FFFFFCu);
             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
         }
