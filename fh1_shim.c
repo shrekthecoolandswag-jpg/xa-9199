@@ -305,16 +305,16 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     uint32_t exp_base = exp_hdr[0x28u / 4u];
     const volatile uint32_t *exp_tbl = &exp_hdr[11];
 
-    uint32_t dep_base = 0x80040000u;
+    uint32_t hdr_base = exp_hdr[0x20u / 4u] << 16;
+    uint32_t dep_base = (hdr_base >= 0x80000000u) ? hdr_base : 0x80040000u;
+    if (hdr_base < 0x80000000u && cnt > 0u && cnt < 4096u && recs[0] >= 0x80000000u) {
+        uint32_t fw = *va_to_kptr(recs[0]);
+        if (((fw >> 16) & 0xFFu) == 1u && g_xam_base) dep_base = g_xam_base;
+    }
     uint32_t patched = 0u, bad = 0u;
     uint32_t fb_i = 0xFFFFFFFFu, fb_va = 0u, fb_ph = 0u, fb_w0 = 0u;
     if (cnt > 0u && cnt < 4096u) {
         fh1_record_call(0x48565245u, recs[0], (cnt > 1u) ? recs[1] : 0u, (cnt > 2u) ? recs[2] : 0u, (cnt > 3u) ? recs[3] : 0u, (cnt > 4u) ? recs[4] : 0u);
-        uint32_t first_va = recs[0];
-        if (first_va >= 0x80000000u) {
-            uint32_t fw = *va_to_kptr(first_va);
-            if (((fw >> 16) & 0xFFu) == 1u && g_xam_base) dep_base = g_xam_base;
-        }
         for (uint32_t i = 0; i < cnt; i++) {
             uint32_t va = recs[i];
             if (va < 0x80000000u) {
@@ -335,8 +335,9 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
                 if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; fb_ph = ph0; fb_w0 = w0; }
                 bad++; continue;
             }
-            uint32_t lbase = (lib == 1u && g_xam_base) ? g_xam_base : 0x80040000u;
-            uint32_t target = resolve_fallback_stub(lib, ord, exp_tbl, exp_base, exp_cnt, lbase);
+            uint32_t lbase = dep_base;
+            uint32_t is_krnl_zero = (lbase == 0x80040000u) ? 0u : 1u;
+            uint32_t target = resolve_fallback_stub(is_krnl_zero, ord, exp_tbl, exp_base, exp_cnt, lbase);
             if (type == 0u) {
                 *p0 = target;
                 flush_icache_word(p0);
@@ -662,15 +663,17 @@ static void log_xex_event(uint32_t tag, uint32_t status, uint32_t min_ver, const
     uint32_t idx = g_fh1_log.count;
     if (idx < LOG_CAP) {
         g_fh1_log.count = idx + 1;
-        uint32_t n0 = 0, n1 = 0;
+        uint32_t n0 = 0, n1 = 0, n2 = 0;
         if (name) {
             const uint8_t *b = (const uint8_t *)name;
-            for (int i = 0; i < 4 && b[i]; i++) n0 = (n0 << 8) | b[i];
-            for (int i = 4; i < 8 && b[i]; i++) n1 = (n1 << 8) | b[i];
+            int i = 0;
+            for (; i < 4 && b[i]; i++) n0 = (n0 << 8) | b[i];
+            for (; i < 8 && b[i]; i++) n1 = (n1 << 8) | b[i];
+            for (; i < 12 && b[i]; i++) n2 = (n2 << 8) | b[i];
         }
         g_fh1_log.entries[idx].mod = tag;
         g_fh1_log.entries[idx].ord = status;
-        g_fh1_log.entries[idx].lr  = min_ver;
+        g_fh1_log.entries[idx].lr  = n2 ? n2 : min_ver;
         g_fh1_log.entries[idx].r3  = n0;
         g_fh1_log.entries[idx].r4  = n1;
         g_fh1_log.entries[idx].r5  = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0;
@@ -940,7 +943,16 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
     g_fh1_stream = 0;
     uint32_t caller_lr = (uint32_t)(uintptr_t)__builtin_return_address(0);
-    fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, 0u, 0u);
+    {
+        uint32_t n0 = 0u, n1 = 0u;
+        if (name) {
+            const uint8_t *b = (const uint8_t *)name;
+            int i = 0;
+            for (; i < 4 && b[i]; i++) n0 = (n0 << 8) | b[i];
+            for (; i < 8 && b[i]; i++) n1 = (n1 << 8) | b[i];
+        }
+        fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, n0, n1);
+    }
     if (name && __builtin_strlen(name) >= 9 && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
         uint32_t ep_va = 0u, ep_op = 0u;
