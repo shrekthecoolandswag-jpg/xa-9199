@@ -161,6 +161,8 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
+static int g_fh1_stream = 0;
+static uint8_t g_fh1_iv[16] = {0};
 static void *g_pfn_aeskey = 0;
 static void *g_pfn_aescbc = 0;
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
@@ -202,7 +204,12 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
     uint32_t buf_va = (r3 >= 0x80000000u) ? r3 : ((r3 > 0u && r3 < 0x20000000u) ? (0x80000000u | r3) : 0u);
-    if (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u && *(volatile uint32_t *)buf_va == 0x6C22B760u) {
+    uint32_t w0 = (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) ? *(volatile uint32_t *)buf_va : 0u;
+    if (w0 == 0x6C22B760u) {
+        g_fh1_stream = 1;
+        for (int j = 0; j < 16; j++) g_fh1_iv[j] = 0u;
+    }
+    if (g_fh1_stream && buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) {
         typedef void (*pfnAesKey)(void *, const uint8_t *);
         typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
         if (g_pfn_aeskey && g_pfn_aescbc) {
@@ -210,18 +217,20 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
                 0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
             };
+            uint8_t next_iv[16] = {0};
             uint8_t ksched[512] = {0};
-            uint8_t iv[16] = {0};
             uint8_t *p = (uint8_t *)buf_va;
             uint32_t len = r4 & ~0xFu;
+            for (int j = 0; j < 16; j++) next_iv[j] = p[len - 16u + (uint32_t)j];
             ((pfnAesKey)g_pfn_aeskey)(ksched, tkey);
-            ((pfnAesCbc)g_pfn_aescbc)(ksched, p, len, p, iv, 0u);
+            ((pfnAesCbc)g_pfn_aescbc)(ksched, p, len, p, g_fh1_iv, 0u);
+            for (int j = 0; j < 16; j++) g_fh1_iv[j] = next_iv[j];
             for (uint32_t off = 0; off < len; off += 128u) {
                 __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
             }
             __asm__ volatile ("sync\n\tisync" ::: "memory");
             res = 0u;
-            fh1_record_call(0x44454352u, buf_va, r4, *(volatile uint32_t *)buf_va, r5, 0u);
+            fh1_record_call(0x44454352u, buf_va, r4, w0, *(volatile uint32_t *)buf_va, r5);
         }
     }
     if (patched || res != 0) {
@@ -645,39 +654,16 @@ extern NTSTATUS Fh1StartExecHook(HMODULE mod);
 NTSTATUS Fh1StartExecHookC(HMODULE mod)
 {
     typedef NTSTATUS (*fn_t)(HMODULE);
+    g_fh1_stream = 0;
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
-    flush_log_to_hdd();
-    if (g_fh1_launched || tid == 0x4D5309C9u) {
-        fh1_decrypt_pal_image_direct(0x82A6FBC0u);
-        uint8_t *pe = (uint8_t *)0x82000000u;
-        uint32_t lfa = (uint32_t)pe[0x3C] | ((uint32_t)pe[0x3D]<<8) | ((uint32_t)pe[0x3E]<<16) | ((uint32_t)pe[0x3F]<<24);
-        uint32_t real_ep = 0u, ep_op0 = 0u, ep_op1 = 0u;
-        if (lfa < 0x800u && pe[lfa] == 'P' && pe[lfa+1] == 'E') {
-            uint32_t rva = (uint32_t)pe[lfa+0x28] | ((uint32_t)pe[lfa+0x29]<<8) | ((uint32_t)pe[lfa+0x2A]<<16) | ((uint32_t)pe[lfa+0x2B]<<24);
-            real_ep = 0x82000000u + rva;
-            if (real_ep >= 0x82000000u && real_ep < 0x84000000u) {
-                ep_op0 = *(volatile uint32_t *)real_ep;
-                ep_op1 = *(volatile uint32_t *)(real_ep + 4u);
-            }
-        }
-        uint32_t found_idx = 0xFFFFFFFFu, found_val = 0u;
-        if ((uint32_t)(uintptr_t)mod >= 0x80000000u) {
-            volatile uint32_t *mw = (volatile uint32_t *)mod;
-            for (uint32_t i = 0; i < 32u; i++) {
-                uint32_t v = mw[i];
-                if (v > 0x82000000u && v < 0x84000000u) {
-                    found_idx = i * 4u;
-                    found_val = v;
-                    if (real_ep >= 0x82000000u && real_ep < 0x84000000u && *(volatile uint32_t *)v == 0u) {
-                        mw[i] = real_ep;
-                        __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&mw[i]) : "memory");
-                    }
-                    break;
-                }
-            }
-        }
-        fh1_record_call(0x50454550 /* PEEP */, found_idx, found_val, real_ep, ep_op0, ep_op1);
+    if (tid == 0x4D5309C9u && g_pfn_mmp) {
+        uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
+        uint32_t phep = g_pfn_mmp((void *)0x82A6FBC0u);
+        uint32_t w_base = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)0x82000000u : 0u;
+        uint32_t ep_op0 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC0u : 0u;
+        uint32_t ep_op1 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC4u : 0u;
+        fh1_record_call(0x50454550 /* PEEP */, ph0, phep, w_base, ep_op0, ep_op1);
         flush_log_to_hdd();
     }
     return ((fn_t)d_startexec.trampoline)(mod);
