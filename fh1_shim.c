@@ -145,6 +145,13 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 
     volatile uint32_t *eat = (volatile uint32_t *)(base + eat_rva);
     int eat_is_be = (eat[0] < 0x01000000u);
+    {
+        uint32_t bb_rva = 0x80070178u - image_base;
+        uint32_t bb_enc = eat_is_be ? bb_rva : __builtin_bswap32(bb_rva);
+        eat[93] = bb_enc;
+        eat[94] = bb_enc;
+        __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&eat[93]) : "memory");
+    }
     for (uint32_t i = 797; i < 860; i++) {
         uint32_t rva = stub_table[i] - image_base;
         eat[i] = eat_is_be ? rva : __builtin_bswap32(rva);
@@ -1142,6 +1149,17 @@ void Fh1NotifyThreadC(void *param) {
                             pool[60] = 0x6063F080u; /* ori r3, r3, 0xF080 (50,000,000 Hz) */
                             pool[61] = 0x4E800020u; /* blr */
                             g_krnl_stub_table[848u] = pool_base + 59u * 4u;
+                            g_xam_2181_va = pool_base + 62u * 4u;
+                            pool[62] = 0x2C030000u; /* cmpwi r3, 0 */
+                            pool[63] = 0x4182001Cu; /* beq +0x1C (-> pool[70]) */
+                            pool[64] = 0x39400000u; /* li r10, 0 */
+                            pool[65] = 0x91430000u; /* stw r10, 0(r3) */
+                            pool[66] = 0x91430004u; /* stw r10, 4(r3) */
+                            pool[67] = 0x91430008u; /* stw r10, 8(r3) */
+                            pool[68] = 0x9143000Cu; /* stw r10, 12(r3) */
+                            pool[69] = 0x91430010u; /* stw r10, 16(r3) */
+                            pool[70] = 0x38600000u; /* li r3, 0 (ERROR_SUCCESS) */
+                            pool[71] = 0x4E800020u; /* blr */
 
                             volatile uint32_t *eat = (volatile uint32_t *)0x800406C8u;
                             if (g_fh1_log.krnl_orig_max == 797u) {
@@ -1176,42 +1194,6 @@ void Fh1NotifyThreadC(void *param) {
                                 __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync\n\t" : : "r"(pc) : "memory");
                                 redir18++;
                             }
-                        }
-                    }
-                    for (uint32_t kva = 0x80060000u; kva < 0x80130000u; kva += 4u) {
-                        volatile uint32_t *pk = (volatile uint32_t *)kva;
-                        if (pk[0] == 0x817CCAC4u && pk[1] == 0x2B0B0000u && pk[2] == 0x419A0040u) {
-                            volatile uint32_t *pbl = &pk[15]; /* +0x3C */
-                            uint32_t bw = *pbl;
-                            if ((bw >> 26) == 18 && (bw & 1)) {
-                                int32_t bli = (int32_t)(bw & 0x03FFFFFCu);
-                                if (bli & 0x02000000) bli -= 0x04000000;
-                                uint32_t dbgk_tgt = (uint32_t)pbl + (uint32_t)bli;
-                                volatile uint32_t *pool = (volatile uint32_t *)pool_base;
-                                uint32_t ex_stub = pool_base + 62u * 4u; /* 0x80070128 */
-                                pool[62] = 0x8143000Cu; /* lwz r10, 0x0C(r3) (ExceptionAddress) */
-                                pool[63] = 0x3D608200u; /* lis r11, 0x8200 */
-                                pool[64] = 0x7D6B5050u; /* subf r11, r11, r10 */
-                                pool[65] = 0x3D200200u; /* lis r9, 0x0200 */
-                                pool[66] = 0x7C0B4840u; /* cmplw r11, r9 */
-                                pool[67] = 0x40800028u; /* bge +0x28 (-> pool[76]) */
-                                pool[68] = 0x3D608007u; /* lis r11, 0x8007 */
-                                pool[69] = 0x616B0198u; /* ori r11, r11, 0x0198 (mb) */
-                                pool[70] = 0x81230000u; /* lwz r9, 0x00(r3) (ExceptionCode) */
-                                pool[71] = 0x912B0000u; /* stw r9, 0(r11) */
-                                pool[72] = 0x914B0004u; /* stw r10, 4(r11) */
-                                pool[73] = 0x81230014u; /* lwz r9, 0x14(r3) (Info0) */
-                                pool[74] = 0x912B0008u; /* stw r9, 8(r11) */
-                                pool[75] = 0x81230018u; /* lwz r9, 0x18(r3) (Info1) */
-                                pool[76] = 0x912B0010u; /* stw r9, 16(r11) */
-                                int32_t jrel = (int32_t)(dbgk_tgt - (ex_stub + 15u * 4u));
-                                pool[77] = 0x48000000u | ((uint32_t)jrel & 0x03FFFFFCu);
-                                for (uint32_t off = 0; off < 0x180u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
-                                int32_t new_bli = (int32_t)(ex_stub - (uint32_t)pbl);
-                                *pbl = 0x48000001u | ((uint32_t)new_bli & 0x03FFFFFCu);
-                                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(pbl) : "memory");
-                            }
-                            break;
                         }
                     }
                     uint32_t stub_va = stub18_va;
