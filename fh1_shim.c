@@ -208,15 +208,23 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     if (w0 == 0x6C22B760u) {
         g_fh1_stream = 1;
         for (int j = 0; j < 16; j++) g_fh1_iv[j] = 0u;
+    } else if (w0 == 0xD7F6334Du) {
+        g_fh1_stream = 2;
+        for (int j = 0; j < 16; j++) g_fh1_iv[j] = 0u;
+    } else if (w0 == 0x17E22974u) {
+        g_fh1_stream = 3;
+        for (int j = 0; j < 16; j++) g_fh1_iv[j] = 0u;
     }
     if (g_fh1_stream && buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) {
         typedef void (*pfnAesKey)(void *, const uint8_t *);
         typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
         if (g_pfn_aeskey && g_pfn_aescbc) {
-            static const uint8_t tkey[16] = {
-                0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
-                0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
+            static const uint8_t tkeys[3][16] = {
+                { 0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40, 0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a },
+                { 0xf0,0x37,0xcf,0xcd,0xa3,0x29,0xb1,0x42, 0x57,0x1a,0xe1,0xa2,0x3c,0x3d,0xd3,0xaf },
+                { 0x32,0xef,0x18,0x00,0xf2,0xf7,0x38,0xe5, 0xc7,0xa7,0xa2,0xca,0x38,0x7f,0x62,0xa3 },
             };
+            const uint8_t *tkey = tkeys[(g_fh1_stream >= 1 && g_fh1_stream <= 3) ? (g_fh1_stream - 1) : 0];
             uint8_t next_iv[16] = {0};
             uint8_t ksched[512] = {0};
             uint8_t *p = (uint8_t *)buf_va;
@@ -249,6 +257,7 @@ uint32_t Fh1HvResolveHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     if (r4 == 799) return g_krnl_stub_table[798]; /* KeTlsAlloc */
     if (r4 == 803) return g_krnl_stub_table[802]; /* KeTlsSetValue */
     if (r4 == 804) return g_krnl_stub_table[803]; /* KeTlsGetValue */
+    if (r4 >= 798 && r4 <= 860) return g_krnl_stub_table[r4 - 1];
     if (r4 == 2181) {
         return g_xam_stub_table[2180];
     }
@@ -273,6 +282,7 @@ NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) 
     if (ordinal == 799) { *out_addr = (void *)g_krnl_stub_table[798]; return 0; }
     if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
+    if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_stub_table[2180];
         return 0;
@@ -299,6 +309,7 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     if (ordinal == 799) { *out_addr = (void *)g_krnl_stub_table[798]; return 0; }
     if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
+    if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_stub_table[2180];
         return 0;
@@ -714,6 +725,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
     NTSTATUS st = ((fn_t)d_loadimg.trampoline)(name, flags, min_ver, mod);
+    g_fh1_stream = 0;
     uint32_t caller_lr = (uint32_t)(uintptr_t)__builtin_return_address(0);
     fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, 0u, 0u);
     if (name && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
