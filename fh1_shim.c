@@ -660,6 +660,31 @@ static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
     flush_log_to_hdd();
 }
 
+static struct detour d_raise = {0};
+extern void Fh1RaiseExcpHook(void *excp_rec);
+void Fh1RaiseExcpHookC(void *excp_rec)
+{
+    typedef void (*fn_t)(void *);
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    if (tid == 0x4D5309C9u && (uint32_t)(uintptr_t)excp_rec >= 0x70000000u) {
+        volatile uint32_t *er = (volatile uint32_t *)excp_rec;
+        fh1_record_call(0x45584350 /* EXCP */, er[0], er[3], er[4], er[5], er[6]);
+        flush_log_to_hdd();
+    }
+    ((fn_t)d_raise.trampoline)(excp_rec);
+}
+
+static struct detour d_term = {0};
+extern void Fh1TermTitleHook(uint32_t code);
+void Fh1TermTitleHookC(uint32_t code)
+{
+    typedef void (*fn_t)(uint32_t);
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    fh1_record_call(0x5445524D /* TERM */, code, tid, 0u, 0u, 0u);
+    flush_log_to_hdd();
+    ((fn_t)d_term.trampoline)(code);
+}
+
 static struct detour d_startexec = {0};
 extern NTSTATUS Fh1StartExecHook(HMODULE mod);
 NTSTATUS Fh1StartExecHookC(HMODULE mod)
@@ -1045,10 +1070,12 @@ void Fh1NotifyThreadC(void *param) {
         if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
         if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
         void *p_se = 0; XexGetProcedureAddress(krnl, 416 /* XexStartExecutable */, &p_se); if (p_se) detour_install(&d_startexec, "XexStartExecutable", p_se, Fh1StartExecHook);
+        void *p_re = 0; XexGetProcedureAddress(krnl, 304 /* RtlRaiseException */, &p_re); if (p_re) detour_install(&d_raise, "RtlRaiseException", p_re, Fh1RaiseExcpHook);
         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000, g_krnl_stub_table);
     }
 
     if (xam) {
+        void *p_tt = 0; XexGetProcedureAddress(xam, 425 /* XamLoaderTerminateTitle */, &p_tt); if (p_tt) detour_install(&d_term, "XamLoaderTerminateTitle", p_tt, Fh1TermTitleHook);
         uint32_t xam_base = *(volatile uint32_t *)((uint8_t *)xam + 0x18);
         uint32_t xam_size = *(volatile uint32_t *)((uint8_t *)xam + 0x20);
         g_xam_base = xam_base;
@@ -1124,14 +1151,14 @@ void Fh1NotifyThreadC(void *param) {
                             uint32_t tls_alloc_va = pool_base + idx * 4u;
                             uint32_t tls_set_va   = tls_alloc_va + 9u * 4u;
                             uint32_t tls_get_va   = tls_alloc_va + 18u * 4u;
-                            pool[idx + 0]  = 0x816D00FCu; pool[idx + 1]  = 0x280B0040u; pool[idx + 2]  = 0x40800014u;
+                            pool[idx + 0]  = 0x816D00FCu; pool[idx + 1]  = 0x280B003Eu; pool[idx + 2]  = 0x40800014u;
                             pool[idx + 3]  = 0x394B0001u; pool[idx + 4]  = 0x914D00FCu; pool[idx + 5]  = 0x7D635B78u;
                             pool[idx + 6]  = 0x4E800020u; pool[idx + 7]  = 0x3860FFFFu; pool[idx + 8]  = 0x4E800020u;
-                            pool[idx + 9]  = 0x28030040u; pool[idx + 10] = 0x40800018u; pool[idx + 11] = 0x5463103Au;
-                            pool[idx + 12] = 0x7C6D1A14u; pool[idx + 13] = 0x90830100u; pool[idx + 14] = 0x38600001u;
+                            pool[idx + 9]  = 0x2803003Eu; pool[idx + 10] = 0x40800018u; pool[idx + 11] = 0x5463103Au;
+                            pool[idx + 12] = 0x7C6D1A14u; pool[idx + 13] = 0x90830000u; pool[idx + 14] = 0x38600001u;
                             pool[idx + 15] = 0x4E800020u; pool[idx + 16] = 0x38600000u; pool[idx + 17] = 0x4E800020u;
-                            pool[idx + 18] = 0x28030040u; pool[idx + 19] = 0x40800014u; pool[idx + 20] = 0x5463103Au;
-                            pool[idx + 21] = 0x7C6D1A14u; pool[idx + 22] = 0x80630100u; pool[idx + 23] = 0x4E800020u;
+                            pool[idx + 18] = 0x2803003Eu; pool[idx + 19] = 0x40800014u; pool[idx + 20] = 0x5463103Au;
+                            pool[idx + 21] = 0x7C6D1A14u; pool[idx + 22] = 0x80630000u; pool[idx + 23] = 0x4E800020u;
                             pool[idx + 24] = 0x38600000u; pool[idx + 25] = 0x4E800020u;
                             for (uint32_t o = 798u; o <= 860u; o++) g_krnl_stub_table[o - 1u] = 0x80070034u;
                             g_krnl_stub_table[798u] = tls_alloc_va;
