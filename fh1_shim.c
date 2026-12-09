@@ -1123,6 +1123,12 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
+    /* Populate valid PE header at 0x82000000 for XMediaFacade */
+    *(volatile uint16_t *)0x82000000 = 0x5A4D; /* 'MZ' */
+    *(volatile uint32_t *)0x8200003C = 0x00000080; /* PE header offset */
+    *(volatile uint32_t *)0x82000080 = 0x00004550; /* 'PE  ' */
+    *(volatile uint32_t *)0x82000084 = 0x0150020B; /* Machine (PowerPC) + Magic */
+
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
     /* Intercept Facade modules (XMediaFacade, SpeechFacade) -> return success with valid game module handle */
     if (name && (name[0] == 'g' || name[0] == '\\') && 
