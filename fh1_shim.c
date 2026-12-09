@@ -161,6 +161,8 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
 static volatile uint32_t g_hv18_addr = 0;
 static volatile uint32_t g_hv17_ords[64];
 static volatile uint32_t g_hv17_cnt = 0;
+static void *g_pfn_aeskey = 0;
+static void *g_pfn_aescbc = 0;
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
@@ -199,31 +201,27 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
         }
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
-    if (r3 >= 0x80000000u && r4 >= 0x1000u && (r3 & 0xFu) == 0u && *(volatile uint32_t *)r3 == 0x6C22B760u) {
+    uint32_t buf_va = (r3 >= 0x80000000u) ? r3 : ((r3 > 0u && r3 < 0x20000000u) ? (0x80000000u | r3) : 0u);
+    if (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u && *(volatile uint32_t *)buf_va == 0x6C22B760u) {
         typedef void (*pfnAesKey)(void *, const uint8_t *);
         typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
-        HMODULE krnl = 0; void *p_akey = 0, *p_acbc = 0;
-        XexGetModuleHandle("xboxkrnl.exe", &krnl);
-        if (krnl) {
-            XexGetProcedureAddress(krnl, 354, &p_akey);
-            XexGetProcedureAddress(krnl, 356, &p_acbc);
-        }
-        if (p_akey && p_acbc) {
+        if (g_pfn_aeskey && g_pfn_aescbc) {
             static const uint8_t tkey[16] = {
                 0x36,0xf4,0x4c,0x67,0xc8,0x02,0x85,0x40,
                 0xa3,0x8c,0x71,0x3f,0x41,0xaf,0x88,0x0a
             };
             uint8_t ksched[512] = {0};
             uint8_t iv[16] = {0};
-            uint8_t *p = (uint8_t *)r3;
+            uint8_t *p = (uint8_t *)buf_va;
             uint32_t len = r4 & ~0xFu;
-            ((pfnAesKey)p_akey)(ksched, tkey);
-            ((pfnAesCbc)p_acbc)(ksched, p, len, p, iv, 0u);
+            ((pfnAesKey)g_pfn_aeskey)(ksched, tkey);
+            ((pfnAesCbc)g_pfn_aescbc)(ksched, p, len, p, iv, 0u);
             for (uint32_t off = 0; off < len; off += 128u) {
                 __asm__ volatile ("dcbst 0, %0\n\ticbi 0, %0" : : "r"(p + off) : "memory");
             }
             __asm__ volatile ("sync\n\tisync" ::: "memory");
-            fh1_record_call(0x44454352u, r3, r4, *(volatile uint32_t *)r3, r5, 0u);
+            res = 0u;
+            fh1_record_call(0x44454352u, buf_va, r4, *(volatile uint32_t *)buf_va, r5, 0u);
         }
     }
     if (patched || res != 0) {
@@ -672,7 +670,7 @@ void Fh1LaunchTitleHookC(const char *path, uint32_t flags)
 {
     typedef void (*fn_t)(const char *, uint32_t);
     log_xex_event(0x4C544954 /* LTIT */, flags, 0u, path);
-    if (!path || (path[0] == 'D' && path[1] == 'A' && path[2] == 'S' && path[3] == 'H')) {
+    if (path && (path[0] == 'D' && path[1] == 'A' && path[2] == 'S' && path[3] == 'H')) {
         path = "\\Device\\CdRom0\\default.xex";
         flags = 0u;
     }
@@ -1125,7 +1123,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
-            void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp;
+            void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp; XexGetProcedureAddress(krnl, 354, &g_pfn_aeskey); XexGetProcedureAddress(krnl, 356, &g_pfn_aescbc);
             void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
         }
     }
