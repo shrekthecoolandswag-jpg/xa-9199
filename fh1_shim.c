@@ -223,13 +223,15 @@ static volatile uint32_t *va_to_kptr(uint32_t va) {
 }
 
 static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, uint32_t *new_exp, uint32_t new_max, int is_xam) {
-    if (!mod_ptr || !image_base) return 0;
+    if (!mod_ptr || !image_base) {
+        if (is_xam) fh1_record_call(0x58414D45u, 1u, mod_ptr, image_base, 0u, 0u);
+        return 0;
+    }
     uint32_t hdr_ptr = *(volatile uint32_t *)(mod_ptr + 0x58u);
-    if (hdr_ptr < 0x80000000u) return 0;
-    uint32_t sec_info = *(volatile uint32_t *)(hdr_ptr + 0x10u);
-    if (sec_info < 0x80000000u) return 0;
-    uint32_t old_exp_va = *(volatile uint32_t *)(sec_info + 0x160u);
-    if (old_exp_va < 0x80000000u) return 0;
+    uint32_t sec_info = (hdr_ptr >= 0x80000000u) ? *(volatile uint32_t *)(hdr_ptr + 0x10u) : 0u;
+    uint32_t old_exp_va = (sec_info >= 0x80000000u) ? *(volatile uint32_t *)(sec_info + 0x160u) : 0u;
+    if (is_xam) fh1_record_call(0x58414D45u, mod_ptr, image_base, hdr_ptr, sec_info, old_exp_va);
+    if (hdr_ptr < 0x80000000u || sec_info < 0x80000000u || old_exp_va < 0x80000000u) return 0;
     const volatile uint32_t *old_exp = (const volatile uint32_t *)old_exp_va;
     uint32_t orig_cnt = old_exp[0x24u / 4u];
     uint32_t base_ord = old_exp[0x28u / 4u];
@@ -309,7 +311,9 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
 
     uint32_t dep_base = 0x80040000u;
     uint32_t patched = 0u, bad = 0u;
+    uint32_t fb_i = 0xFFFFFFFFu, fb_va = 0u, fb_ph = 0u, fb_w0 = 0u;
     if (cnt > 0u && cnt < 4096u) {
+        fh1_record_call(0x48565245u, recs[0], (cnt > 1u) ? recs[1] : 0u, (cnt > 2u) ? recs[2] : 0u, (cnt > 3u) ? recs[3] : 0u, (cnt > 4u) ? recs[4] : 0u);
         uint32_t first_va = recs[0];
         if (first_va >= 0x80000000u) {
             uint32_t fw = *va_to_kptr(first_va);
@@ -317,13 +321,20 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
         }
         for (uint32_t i = 0; i < cnt; i++) {
             uint32_t va = recs[i];
-            if (va < 0x80000000u) { bad++; continue; }
-            volatile uint32_t *p0 = va_to_kptr(va);
+            if (va < 0x80000000u) {
+                if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; }
+                bad++; continue;
+            }
+            uint32_t ph0 = g_pfn_mmp ? g_pfn_mmp((void *)va) : 0u;
+            volatile uint32_t *p0 = (ph0 && ph0 < 0x20000000u) ? (volatile uint32_t *)(0x80000000u | ph0) : (volatile uint32_t *)va;
             uint32_t w0 = *p0;
             uint32_t type = w0 >> 24;
             uint32_t lib  = (w0 >> 16) & 0xFFu;
             uint32_t ord  = w0 & 0xFFFFu;
-            if (type > 1u) { bad++; continue; }
+            if (type > 1u) {
+                if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; fb_ph = ph0; fb_w0 = w0; }
+                bad++; continue;
+            }
             uint32_t lbase = (lib == 1u && g_xam_base) ? g_xam_base : 0x80040000u;
             uint32_t target = resolve_fallback_stub(lib, ord, exp_tbl, exp_base, exp_cnt, lbase);
             if (type == 0u) {
@@ -342,6 +353,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     }
     uint32_t idx = g_hv17_cnt;
     if (idx < 64u) { g_hv17_ords[idx] = ((uint32_t)cnt << 16) | (patched & 0xFFFFu); g_hv17_cnt = idx + 1u; }
+    if (bad) fh1_record_call(0x48564244u, bad, fb_i, fb_va, fb_ph, fb_w0);
     fh1_record_call(0x48563137u, (uint32_t)res, r4, r5, ((uint32_t)cnt << 16) | patched, dep_base);
     return 0u;
 }
@@ -1199,7 +1211,7 @@ void Fh1NotifyThreadC(void *param) {
                         for (uint32_t off = 0; off < 0xA0u; off += 32u) __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)pool_base + off) : "memory");
                         __asm__ volatile ("sync\n\tisync" ::: "memory");
                         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000u, g_krnl_stub_table);
-                        expand_xex_sec_exports((uint32_t)(uintptr_t)krnl, 0x80040000u, g_krnl_xex_exp, 860u, 0);
+                        /* keep krnl sec_info+0x160 untouched for sc 0x17 */
                     }
                     uint32_t eb_sites[2] = { 0x800769DCu, 0x80078D74u };
                     for (uint32_t k = 0; k < 2u; k++) {
