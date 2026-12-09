@@ -266,10 +266,120 @@ static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, ui
     return orig_cnt;
 }
 
+extern void Fh1MissK_781(void);
+extern void Fh1MissK_784(void);
+extern void Fh1MissK_785(void);
+extern void Fh1MissK_786(void);
+extern void Fh1MissK_788(void);
+extern void Fh1MissK_789(void);
+extern void Fh1MissK_818(void);
+extern void Fh1MissK_820(void);
+extern void Fh1MissK_821(void);
+extern void Fh1MissK_848(void);
+extern void Fh1MissK_849(void);
+extern void Fh1MissK_851(void);
+extern void Fh1MissK_853(void);
+extern void Fh1MissK_855(void);
+extern void Fh1MissX_685(void);
+extern void Fh1MissX_854(void);
+extern void Fh1MissX_1131(void);
+extern void Fh1MissX_1136(void);
+extern void Fh1MissX_1143(void);
+extern void Fh1MissX_1146(void);
+extern void Fh1MissX_1154(void);
+extern void Fh1MissX_1155(void);
+extern void Fh1MissX_1156(void);
+extern void Fh1MissX_1157(void);
+extern void Fh1MissX_1175(void);
+extern void Fh1MissX_1189(void);
+extern void Fh1MissX_1670(void);
+extern void Fh1MissX_2017(void);
+extern void Fh1MissX_2121(void);
+extern void Fh1MissX_2122(void);
+extern void Fh1MissX_2147(void);
+extern void Fh1MissX_2149(void);
+extern void Fh1MissX_2153(void);
+extern void Fh1MissX_2154(void);
+extern void Fh1MissX_2157(void);
+extern void Fh1MissX_2160(void);
+extern void Fh1MissX_2163(void);
+extern void Fh1MissX_2176(void);
+extern void Fh1MissX_2177(void);
+extern void Fh1MissX_2179(void);
+extern void Fh1MissX_2197(void);
+static uint32_t g_miss_seen_tag[32] = {0};
+static uint32_t g_miss_seen_lr[32]  = {0};
+static uint32_t g_miss_seen_cnt = 0;
+void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
+    uint32_t n = g_miss_seen_cnt;
+    if (n > 32u) n = 32u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (g_miss_seen_tag[i] == tag && g_miss_seen_lr[i] == caller_lr) return;
+    }
+    if (n < 32u) {
+        g_miss_seen_tag[n] = tag;
+        g_miss_seen_lr[n] = caller_lr;
+        g_miss_seen_cnt = n + 1u;
+    }
+    fh1_record_call(0x4D495353u /* MISS */, tag, caller_lr, a0, a1, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u);
+}
+static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
+    if (!is_xam) {
+        switch (ord) {
+        case 781u: return (uint32_t)(uintptr_t)Fh1MissK_781;
+        case 784u: return (uint32_t)(uintptr_t)Fh1MissK_784;
+        case 785u: return (uint32_t)(uintptr_t)Fh1MissK_785;
+        case 786u: return (uint32_t)(uintptr_t)Fh1MissK_786;
+        case 788u: return (uint32_t)(uintptr_t)Fh1MissK_788;
+        case 789u: return (uint32_t)(uintptr_t)Fh1MissK_789;
+        case 818u: return (uint32_t)(uintptr_t)Fh1MissK_818;
+        case 820u: return (uint32_t)(uintptr_t)Fh1MissK_820;
+        case 821u: return (uint32_t)(uintptr_t)Fh1MissK_821;
+        case 848u: return (uint32_t)(uintptr_t)Fh1MissK_848;
+        case 849u: return (uint32_t)(uintptr_t)Fh1MissK_849;
+        case 851u: return (uint32_t)(uintptr_t)Fh1MissK_851;
+        case 853u: return (uint32_t)(uintptr_t)Fh1MissK_853;
+        case 855u: return (uint32_t)(uintptr_t)Fh1MissK_855;
+        default: return 0u;
+        }
+    } else {
+        switch (ord) {
+        case 685u: return (uint32_t)(uintptr_t)Fh1MissX_685;
+        case 854u: return (uint32_t)(uintptr_t)Fh1MissX_854;
+        case 1131u: return (uint32_t)(uintptr_t)Fh1MissX_1131;
+        case 1136u: return (uint32_t)(uintptr_t)Fh1MissX_1136;
+        case 1143u: return (uint32_t)(uintptr_t)Fh1MissX_1143;
+        case 1146u: return (uint32_t)(uintptr_t)Fh1MissX_1146;
+        case 1154u: return (uint32_t)(uintptr_t)Fh1MissX_1154;
+        case 1155u: return (uint32_t)(uintptr_t)Fh1MissX_1155;
+        case 1156u: return (uint32_t)(uintptr_t)Fh1MissX_1156;
+        case 1157u: return (uint32_t)(uintptr_t)Fh1MissX_1157;
+        case 1175u: return (uint32_t)(uintptr_t)Fh1MissX_1175;
+        case 1189u: return (uint32_t)(uintptr_t)Fh1MissX_1189;
+        case 1670u: return (uint32_t)(uintptr_t)Fh1MissX_1670;
+        case 2017u: return (uint32_t)(uintptr_t)Fh1MissX_2017;
+        case 2121u: return (uint32_t)(uintptr_t)Fh1MissX_2121;
+        case 2122u: return (uint32_t)(uintptr_t)Fh1MissX_2122;
+        case 2147u: return (uint32_t)(uintptr_t)Fh1MissX_2147;
+        case 2149u: return (uint32_t)(uintptr_t)Fh1MissX_2149;
+        case 2153u: return (uint32_t)(uintptr_t)Fh1MissX_2153;
+        case 2154u: return (uint32_t)(uintptr_t)Fh1MissX_2154;
+        case 2157u: return (uint32_t)(uintptr_t)Fh1MissX_2157;
+        case 2160u: return (uint32_t)(uintptr_t)Fh1MissX_2160;
+        case 2163u: return (uint32_t)(uintptr_t)Fh1MissX_2163;
+        case 2176u: return (uint32_t)(uintptr_t)Fh1MissX_2176;
+        case 2177u: return (uint32_t)(uintptr_t)Fh1MissX_2177;
+        case 2179u: return (uint32_t)(uintptr_t)Fh1MissX_2179;
+        case 2197u: return (uint32_t)(uintptr_t)Fh1MissX_2197;
+        default: return 0u;
+        }
+    }
+}
+
 static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const volatile uint32_t *exp_tbl, uint32_t exp_base, uint32_t exp_cnt, uint32_t dep_base) {
     if (exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt) {
         uint32_t rva = exp_tbl[ord - 1u];
-        if (rva) return dep_base + rva;
+        if (rva && (dep_base + rva) != VA_STUB_MISS) return dep_base + rva;
     }
     if (lib_idx == 0u) {
         uint32_t map = 0u;
@@ -280,10 +390,12 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
             return dep_base + exp_tbl[map - 1u];
         }
         if (ord == 845u) return VA_STUB_ONE;
-        return VA_STUB_MISS;
+        uint32_t m = lookup_miss_stub(0u, ord);
+        return m ? m : VA_STUB_MISS;
     }
     if (ord == 2181u) return VA_XAM_2181;
-    return VA_STUB_MISS;
+    uint32_t m = lookup_miss_stub(1u, ord);
+    return m ? m : VA_STUB_MISS;
 }
 
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {

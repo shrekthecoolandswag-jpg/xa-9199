@@ -126,3 +126,80 @@ xa_kcall9:
     blr
 
 
+
+    .text
+    .globl Fh1MissCommon
+    .p2align 2
+Fh1MissCommon:
+    mflr 12
+    stwu 1, -176(1)
+    stw 12, 168(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    mr 6, 4
+    mr 5, 3
+    mr 4, 12
+    mr 3, 11
+    bl Fh1MissLogC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    lwz 12, 168(1)
+    mtlr 12
+    addi 1, 1, 176
+    lis 11, 0x8012
+    ori 11, 11, 0xBB04
+    mtctr 11
+    bctr
+
+    .macro MISS_STUB sym, hi, lo
+    .text
+    .globl \sym
+    .p2align 2
+\sym:
+    lis 11, \hi
+    ori 11, 11, \lo
+    b Fh1MissCommon
+    .endm
+    MISS_STUB Fh1MissK_781, 0x0000, 781
+    MISS_STUB Fh1MissK_784, 0x0000, 784
+    MISS_STUB Fh1MissK_785, 0x0000, 785
+    MISS_STUB Fh1MissK_786, 0x0000, 786
+    MISS_STUB Fh1MissK_788, 0x0000, 788
+    MISS_STUB Fh1MissK_789, 0x0000, 789
+    MISS_STUB Fh1MissK_818, 0x0000, 818
+    MISS_STUB Fh1MissK_820, 0x0000, 820
+    MISS_STUB Fh1MissK_821, 0x0000, 821
+    MISS_STUB Fh1MissK_848, 0x0000, 848
+    MISS_STUB Fh1MissK_849, 0x0000, 849
+    MISS_STUB Fh1MissK_851, 0x0000, 851
+    MISS_STUB Fh1MissK_853, 0x0000, 853
+    MISS_STUB Fh1MissK_855, 0x0000, 855
+    MISS_STUB Fh1MissX_685, 0x0001, 685
+    MISS_STUB Fh1MissX_854, 0x0001, 854
+    MISS_STUB Fh1MissX_1131, 0x0001, 1131
+    MISS_STUB Fh1MissX_1136, 0x0001, 1136
+    MISS_STUB Fh1MissX_1143, 0x0001, 1143
+    MISS_STUB Fh1MissX_1146, 0x0001, 1146
+    MISS_STUB Fh1MissX_1154, 0x0001, 1154
+    MISS_STUB Fh1MissX_1155, 0x0001, 1155
+    MISS_STUB Fh1MissX_1156, 0x0001, 1156
+    MISS_STUB Fh1MissX_1157, 0x0001, 1157
+    MISS_STUB Fh1MissX_1175, 0x0001, 1175
+    MISS_STUB Fh1MissX_1189, 0x0001, 1189
+    MISS_STUB Fh1MissX_1670, 0x0001, 1670
+    MISS_STUB Fh1MissX_2017, 0x0001, 2017
+    MISS_STUB Fh1MissX_2121, 0x0001, 2121
+    MISS_STUB Fh1MissX_2122, 0x0001, 2122
+    MISS_STUB Fh1MissX_2147, 0x0001, 2147
+    MISS_STUB Fh1MissX_2149, 0x0001, 2149
+    MISS_STUB Fh1MissX_2153, 0x0001, 2153
+    MISS_STUB Fh1MissX_2154, 0x0001, 2154
+    MISS_STUB Fh1MissX_2157, 0x0001, 2157
+    MISS_STUB Fh1MissX_2160, 0x0001, 2160
+    MISS_STUB Fh1MissX_2163, 0x0001, 2163
+    MISS_STUB Fh1MissX_2176, 0x0001, 2176
+    MISS_STUB Fh1MissX_2177, 0x0001, 2177
+    MISS_STUB Fh1MissX_2179, 0x0001, 2179
+    MISS_STUB Fh1MissX_2197, 0x0001, 2197
