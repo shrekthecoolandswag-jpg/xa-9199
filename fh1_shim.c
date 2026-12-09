@@ -1137,6 +1137,10 @@ void Fh1NotifyThreadC(void *param) {
                             g_krnl_stub_table[798u] = tls_alloc_va;
                             g_krnl_stub_table[802u] = tls_set_va;
                             g_krnl_stub_table[803u] = tls_get_va;
+                            pool[59] = 0x3C6002FAu; /* lis r3, 0x02FA */
+                            pool[60] = 0x6063F080u; /* ori r3, r3, 0xF080 (50,000,000 Hz) */
+                            pool[61] = 0x4E800020u; /* blr */
+                            g_krnl_stub_table[848u] = pool_base + 59u * 4u;
                             volatile uint32_t *eat = (volatile uint32_t *)0x800406C8u;
                             if (g_fh1_log.krnl_orig_max == 797u) {
                                 expand_krnl_eat_inplace(0x80040000u, g_krnl_stub_table);
