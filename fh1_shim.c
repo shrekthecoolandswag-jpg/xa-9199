@@ -150,7 +150,21 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
         uint32_t bb_enc = eat_is_be ? bb_rva : __builtin_bswap32(bb_rva);
         eat[93] = bb_enc;
         eat[94] = bb_enc;
+        uint32_t orig_204_rva = eat_is_be ? eat[203] : __builtin_bswap32(eat[203]);
+        if (orig_204_rva > 0x1000u && orig_204_rva < 0x100000u) {
+            uint32_t orig_204_va = image_base + orig_204_rva;
+            volatile uint32_t *pool = (volatile uint32_t *)0x80070030u;
+            pool[72] = 0x54A500BEu; /* rlwinm r5, r5, 0, 2, 31 (clear 0x40000000 MEM_LARGE_PAGES) */
+            pool[73] = 0x3D600000u | (orig_204_va >> 16);
+            pool[74] = 0x616B0000u | (orig_204_va & 0xFFFFu);
+            pool[75] = 0x7D6903A6u; /* mtctr r11 */
+            pool[76] = 0x4E800420u; /* bctr */
+            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(&pool[72]) : "memory");
+            uint32_t w204_rva = (0x80070030u + 72u * 4u) - image_base;
+            eat[203] = eat_is_be ? w204_rva : __builtin_bswap32(w204_rva);
+        }
         __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&eat[93]) : "memory");
+        __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&eat[203]) : "memory");
     }
     for (uint32_t i = 797; i < 860; i++) {
         uint32_t rva = stub_table[i] - image_base;
