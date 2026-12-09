@@ -749,12 +749,45 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
+    uint32_t saved_6870 = 0u;
     if (min_ver == 0xFFFE07D1u || (name && name[0] == 'D' && name[1] == 'A' && name[2] == 'S' && name[3] == 'H')) {
         name = "\\Device\\CdRom0\\default.xex";
         min_ver = 0u;
         g_fh1_launched = 1;
+        volatile uint32_t *call_site = (volatile uint32_t *)0x80076870u;
+        uint32_t stub_va = 0x800701E0u;
+        volatile uint32_t *st_ptr = (volatile uint32_t *)stub_va;
+        if (*call_site == 0x4BFFF9B9u) {
+            st_ptr[0]  = 0x7FE802A6u;
+            int32_t rel_hv = (int32_t)(0x80076228u - (stub_va + 4u));
+            st_ptr[1]  = 0x48000001u | ((uint32_t)rel_hv & 0x03FFFFFCu);
+            st_ptr[2]  = 0x817D0010u;
+            st_ptr[3]  = 0x280B0000u;
+            st_ptr[4]  = 0x4182002Cu;
+            st_ptr[5]  = 0x3D4036F4u; st_ptr[6]  = 0x614A4C67u; st_ptr[7]  = 0x914B0150u;
+            st_ptr[8]  = 0x3D40C802u; st_ptr[9]  = 0x614A8540u; st_ptr[10] = 0x914B0154u;
+            st_ptr[11] = 0x3D40A38Cu; st_ptr[12] = 0x614A713Fu; st_ptr[13] = 0x914B0158u;
+            st_ptr[14] = 0x3D4041AFu; st_ptr[15] = 0x614A880Au; st_ptr[16] = 0x914B015Cu;
+            st_ptr[17] = 0x396B0150u;
+            st_ptr[18] = 0x7C00586Cu;
+            st_ptr[19] = 0x7C0004ACu;
+            st_ptr[20] = 0x7FE803A6u;
+            st_ptr[21] = 0x4E800020u;
+            for (uint32_t off = 0; off < 96u; off += 32u)
+                __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(stub_va + off) : "memory");
+            __asm__ volatile ("sync\n\tisync" ::: "memory");
+            saved_6870 = *call_site;
+            int32_t nrel = (int32_t)(stub_va - 0x80076870u);
+            *call_site = 0x48000001u | ((uint32_t)nrel & 0x03FFFFFCu);
+            __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
+        }
     }
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
+    if (saved_6870 != 0u) {
+        volatile uint32_t *call_site = (volatile uint32_t *)0x80076870u;
+        *call_site = saved_6870;
+        __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(call_site) : "memory");
+    }
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
