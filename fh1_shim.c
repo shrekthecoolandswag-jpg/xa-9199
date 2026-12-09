@@ -1142,20 +1142,7 @@ void Fh1NotifyThreadC(void *param) {
                             pool[60] = 0x6063F080u; /* ori r3, r3, 0xF080 (50,000,000 Hz) */
                             pool[61] = 0x4E800020u; /* blr */
                             g_krnl_stub_table[848u] = pool_base + 59u * 4u;
-                            g_xam_2181_va = pool_base + 62u * 4u;
-                            pool[62] = 0x3D608007u; /* lis r11, -32761 (0x8007) */
-                            pool[63] = 0x616B048Fu; /* ori r11, r11, 0x048F */
-                            pool[64] = 0x2C030000u; /* cmpwi r3, 0 */
-                            pool[65] = 0x4182001Cu; /* beq +0x1C (-> pool[72]) */
-                            pool[66] = 0x39400000u; /* li r10, 0 */
-                            pool[67] = 0x91430000u; /* stw r10, 0(r3) */
-                            pool[68] = 0x91430004u; /* stw r10, 4(r3) */
-                            pool[69] = 0x91430008u; /* stw r10, 8(r3) */
-                            pool[70] = 0x9163000Cu; /* stw r11, 12(r3) */
-                            pool[71] = 0x91430010u; /* stw r10, 16(r3) */
-                            pool[72] = 0x91430014u; /* stw r10, 20(r3) */
-                            pool[73] = 0x7D635B78u; /* mr r3, r11 */
-                            pool[74] = 0x4E800020u; /* blr */
+
                             volatile uint32_t *eat = (volatile uint32_t *)0x800406C8u;
                             if (g_fh1_log.krnl_orig_max == 797u) {
                                 expand_krnl_eat_inplace(0x80040000u, g_krnl_stub_table);
