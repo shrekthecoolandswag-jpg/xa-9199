@@ -1117,7 +1117,7 @@ void Fh1NotifyThreadC(void *param) {
 
     /* Keep 0x8191F498 (XamLoaderLaunchTitle) untouched; return 1 from XamUpdateDialog (0x818F8EE8) to proceed */
     detour_install(&d_upddlg, "XamUpdateDialog",   (void *)ADDR_9199_XAM_UPDATE_DIALOG,   (const void *)Fh1UpdateDialogHook);
-    detour_install(&d_launch, "XamLoaderLaunchTitle", (void *)0x8191F498u, (const void *)Fh1LaunchTitleHook);
+    // detour_install(detour_install(&d_launchd_launch, "XamLoaderLaunchTitle", (void *)0x8191F498u, (const void *)Fh1LaunchTitleHook);
 
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
