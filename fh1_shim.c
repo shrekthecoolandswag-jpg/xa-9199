@@ -478,42 +478,46 @@ static void *g_pfn_aescbc = 0;
 uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
-    if (r3 >= 0x80000000u && r4 >= 0x100u && r4 <= 0x40000u && (r3 & 3u) == 0) {
-        volatile uint32_t *hdr = (volatile uint32_t *)r3;
-        uint32_t words = r4 >> 2;
-        for (uint32_t i = 0; i < words; i++) {
-            if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
-                hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
-                __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&hdr[i]) : "memory");
-                patched++;
-            }
-        }
-        /* Strip ONLY the 3 post-9199 XEX2 optional headers & clear SystemFlags (keep stack/heap/workspace headers!) */
-        if (hdr[0] == 0x58455832u && hdr[5] > 0u && hdr[5] < 256u) {
-            uint32_t cnt = hdr[5], kept = 0u;
-            for (uint32_t i = 0; i < cnt; i++) {
-                uint32_t hid = hdr[6u + i * 2u];
-                uint32_t val = hdr[7u + i * 2u];
-                if (hid != 0x000183FFu && hid != 0x000405FFu && hid != 0x000407FFu) {
-                    if (hid == 0x00030000u) val = 0u;
-                    hdr[6u + kept * 2u] = hid;
-                    hdr[7u + kept * 2u] = val;
-                    kept++;
+    int is_xex2 = 0;
+    uint32_t buf_va = (r3 >= 0x80000000u) ? r3 : ((r3 > 0u && r3 < 0x20000000u) ? (0x80000000u | r3) : 0u);
+    if (buf_va >= 0x80000000u && r4 >= 0x100u && r4 <= 0x40000u && (buf_va & 3u) == 0u) {
+        volatile uint32_t *hdr = (volatile uint32_t *)buf_va;
+        if (hdr[0] == 0x58455832u) {
+            is_xex2 = 1;
+            uint32_t words = r4 >> 2;
+            for (uint32_t i = 0; i < words; i++) {
+                if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
+                    hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
+                    __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&hdr[i]) : "memory");
+                    patched++;
                 }
             }
-            for (uint32_t i = kept; i < cnt; i++) {
-                hdr[6u + i * 2u] = 0u;
-                hdr[7u + i * 2u] = 0u;
+            /* Strip ONLY the 3 post-9199 XEX2 optional headers & clear SystemFlags (keep stack/heap/workspace headers!) */
+            if (hdr[5] > 0u && hdr[5] < 256u) {
+                uint32_t cnt = hdr[5], kept = 0u;
+                for (uint32_t i = 0; i < cnt; i++) {
+                    uint32_t hid = hdr[6u + i * 2u];
+                    uint32_t val = hdr[7u + i * 2u];
+                    if (hid != 0x000183FFu && hid != 0x000405FFu && hid != 0x000407FFu) {
+                        if (hid == 0x00030000u) val = 0u;
+                        hdr[6u + kept * 2u] = hid;
+                        hdr[7u + kept * 2u] = val;
+                        kept++;
+                    }
+                }
+                for (uint32_t i = kept; i < cnt; i++) {
+                    hdr[6u + i * 2u] = 0u;
+                    hdr[7u + i * 2u] = 0u;
+                }
+                hdr[5] = kept;
+                for (uint32_t off = 0; off < 0x1000u; off += 128u) {
+                    __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)hdr + off) : "memory");
+                }
+                __asm__ volatile ("sync" ::: "memory");
             }
-            hdr[5] = kept;
-            for (uint32_t off = 0; off < 0x1000u; off += 128u) {
-                __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)hdr + off) : "memory");
-            }
-            __asm__ volatile ("sync" ::: "memory");
         }
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
-    uint32_t buf_va = (r3 >= 0x80000000u) ? r3 : ((r3 > 0u && r3 < 0x20000000u) ? (0x80000000u | r3) : 0u);
     uint32_t w0 = (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) ? *(volatile uint32_t *)buf_va : 0u;
     if (w0 == 0x6C22B760u) {
         g_fh1_stream = 1;
@@ -525,7 +529,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
         g_fh1_stream = 3;
         for (int j = 0; j < 16; j++) g_fh1_iv[j] = 0u;
     }
-    if (g_fh1_stream && buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) {
+    if (res != 0u && g_fh1_stream && buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) {
         typedef void (*pfnAesKey)(void *, const uint8_t *);
         typedef void (*pfnAesCbc)(const void *, const uint8_t *, uint32_t, uint8_t *, uint8_t *, uint32_t);
         if (g_pfn_aeskey && g_pfn_aescbc) {
@@ -551,7 +555,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
             fh1_record_call(0x44454352u, buf_va, r4, w0, *(volatile uint32_t *)buf_va, r5);
         }
     }
-    if (patched || res != 0) {
+    if (is_xex2 || patched || res != 0) {
         fh1_record_call(0x48563138 /* HV18 */, res, (uint32_t)patched, r3, r4, r5);
     }
     return res;
@@ -1321,7 +1325,7 @@ void Fh1NotifyThreadC(void *param) {
                         pool[13] = 0x91430000u; pool[14] = 0x91430004u; pool[15] = 0x91430008u;
                         pool[16] = 0x9143000Cu; pool[17] = 0x91430010u; pool[18] = 0x91430014u;
                         pool[19] = 0x38600000u; pool[20] = 0x4E800020u;
-                        uint32_t hv18_tgt = (uint32_t)(uintptr_t)Fh1Hv18Impl;
+                        uint32_t hv18_tgt = (uint32_t)(uintptr_t)Fh1Hv18Hook;
                         uint32_t hv17_tgt = (uint32_t)(uintptr_t)Fh1Hv17Impl;
                         uint32_t bc_tgt   = (uint32_t)(uintptr_t)Fh1BugCheck;
                         stub18_va = VA_STUB_HV18;
