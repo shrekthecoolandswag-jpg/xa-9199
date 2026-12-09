@@ -686,7 +686,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
                +0x14..0x30: load 36F44C67 C8028540 A38C713F 41AF880A into 0x150..0x15C(r11)
                +0x34: addi r11, r11, 0x150; dcbst 0, r11; sync
                +0x40: mtlr r12; blr */
-            st_ptr[0]  = 0x7D8802A6u; /* mflr r12 */
+            st_ptr[0]  = 0x7FE802A6u; /* mflr r12 */
             int32_t rel_hv = (int32_t)(0x80076228u - (stub_va + 4u));
             st_ptr[1]  = 0x48000001u | ((uint32_t)rel_hv & 0x03FFFFFCu);
             st_ptr[2]  = 0x817D0010u; /* lwz r11, 0x10(r29) */
@@ -699,7 +699,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
             st_ptr[17] = 0x396B0150u; /* addi r11, r11, 0x150 */
             st_ptr[18] = 0x7C00586Cu; /* dcbst 0, r11 */
             st_ptr[19] = 0x7C0004ACu; /* sync */
-            st_ptr[20] = 0x7D8803A6u; /* mtlr r12 */
+            st_ptr[20] = 0x7FE803A6u; /* mtlr r12 */
             st_ptr[21] = 0x4E800020u; /* blr */
             for (uint32_t off = 0; off < 96u; off += 32u)
                 __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"(stub_va + off) : "memory");
