@@ -489,35 +489,51 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
         if (hdr[0] == 0x58455832u) {
             is_xex2 = 1;
             uint32_t words = r4 >> 2;
-            for (uint32_t i = 0; i < words; i++) {
-                if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
-                    hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
-                    __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&hdr[i]) : "memory");
-                    patched++;
-                }
-            }
-            /* Strip ONLY the 3 post-9199 XEX2 optional headers & clear SystemFlags (keep stack/heap/workspace headers!) */
-            if (hdr[5] > 0u && hdr[5] < 256u) {
-                uint32_t cnt = hdr[5], kept = 0u;
+            int is_fh1_xex2 = 0;
+            if (hdr[5] > 0u && hdr[5] < 256u && (6u + hdr[5] * 2u) <= words) {
+                uint32_t cnt = hdr[5];
                 for (uint32_t i = 0; i < cnt; i++) {
                     uint32_t hid = hdr[6u + i * 2u];
                     uint32_t val = hdr[7u + i * 2u];
-                    if (hid != 0x000183FFu && hid != 0x000405FFu && hid != 0x000407FFu) {
-                        if (hid == 0x00030000u) val = 0u;
-                        hdr[6u + kept * 2u] = hid;
-                        hdr[7u + kept * 2u] = val;
-                        kept++;
+                    if (hid == 0x00040006u && (val & 3u) == 0u && (val >> 2) + 4u <= words) {
+                        if (hdr[(val >> 2) + 3u] == 0x4D5309C9u) {
+                            is_fh1_xex2 = 1;
+                            break;
+                        }
                     }
                 }
-                for (uint32_t i = kept; i < cnt; i++) {
-                    hdr[6u + i * 2u] = 0u;
-                    hdr[7u + i * 2u] = 0u;
+            }
+            if (is_fh1_xex2) {
+                for (uint32_t i = 0; i < words; i++) {
+                    if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
+                        hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
+                        __asm__ volatile ("dcbst 0, %0\n\tsync" : : "r"(&hdr[i]) : "memory");
+                        patched++;
+                    }
                 }
-                hdr[5] = kept;
-                for (uint32_t off = 0; off < 0x1000u; off += 128u) {
-                    __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)hdr + off) : "memory");
+                /* Strip ONLY the 3 post-9199 XEX2 optional headers & clear SystemFlags (keep stack/heap/workspace headers!) */
+                if (hdr[5] > 0u && hdr[5] < 256u) {
+                    uint32_t cnt = hdr[5], kept = 0u;
+                    for (uint32_t i = 0; i < cnt; i++) {
+                        uint32_t hid = hdr[6u + i * 2u];
+                        uint32_t val = hdr[7u + i * 2u];
+                        if (hid != 0x000183FFu && hid != 0x000405FFu && hid != 0x000407FFu) {
+                            if (hid == 0x00030000u) val = 0u;
+                            hdr[6u + kept * 2u] = hid;
+                            hdr[7u + kept * 2u] = val;
+                            kept++;
+                        }
+                    }
+                    for (uint32_t i = kept; i < cnt; i++) {
+                        hdr[6u + i * 2u] = 0u;
+                        hdr[7u + i * 2u] = 0u;
+                    }
+                    hdr[5] = kept;
+                    for (uint32_t off = 0; off < 0x1000u; off += 128u) {
+                        __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)hdr + off) : "memory");
+                    }
+                    __asm__ volatile ("sync" ::: "memory");
                 }
-                __asm__ volatile ("sync" ::: "memory");
             }
         }
     }
