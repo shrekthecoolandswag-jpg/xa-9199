@@ -395,6 +395,7 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
     return m ? m : VA_STUB_MISS;
 }
 
+static void flush_log_to_hdd(void);
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
