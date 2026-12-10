@@ -395,14 +395,50 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
     return m ? m : VA_STUB_MISS;
 }
 
-static void flush_log_to_hdd(void);
+static volatile int g_in_facade = 0;
+static volatile int g_fac_lock = 0;
+static char g_fac_buf[2048] = {0};
+static uint32_t g_fac_len = 0u;
+extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+static void fac_hex8(char *dst, uint32_t v) {
+    const char *h = "0123456789ABCDEF";
+    for (int i = 7; i >= 0; i--) { dst[i] = h[v & 0xF]; v >>= 4; }
+}
+static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
+    if (!g_in_facade) return;
+    while (__sync_lock_test_and_set(&g_fac_lock, 1)) {}
+    if (g_fac_len + 64u < sizeof(g_fac_buf)) {
+        char *dst = g_fac_buf + g_fac_len;
+        const char *fmt = "00000000 00000000 00000000 00000000 00000000 00000000\r\n";
+        for (int j = 0; fmt[j]; j++) dst[j] = fmt[j];
+        fac_hex8(dst + 0,  tag);
+        fac_hex8(dst + 9,  a);
+        fac_hex8(dst + 18, b);
+        fac_hex8(dst + 27, c);
+        fac_hex8(dst + 36, d);
+        fac_hex8(dst + 45, e);
+        g_fac_len += 55u;
+    }
+    const char *paths[2] = { "\\Device\\Mass0\\fh1_fac.txt", "\\Device\\Harddisk0\\Partition1\\fh1_fac.txt" };
+    for (int i = 0; i < 2; i++) {
+        uint16_t len = (uint16_t)__builtin_strlen(paths[i]);
+        ANSI_STRING as = { len, (uint16_t)(len + 1), (char *)paths[i] };
+        OBJECT_ATTRIBUTES oa = { 0, &as, 0x40 };
+        IO_STATUS_BLOCK iosb = {0};
+        HANDLE fh = NULL;
+        int64_t off = 0;
+        const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, 5, 0x60 };
+        if ((int32_t)xa_kcall9((void *)cargs, (const uint32_t *)NtCreateFile) >= 0 && fh) {
+            NtWriteFile(fh, 0, 0, 0, &iosb, (void *)g_fac_buf, g_fac_len, &off);
+            NtClose(fh);
+        }
+    }
+    __sync_lock_release(&g_fac_lock);
+}
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
-        if (g_fh1_launched >= 1u) {
-            fh1_record_call(0x48563137u, (uint32_t)res, r4, r5, 1u, 0u);
-            flush_log_to_hdd();
-        }
+        if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, 1u, 0u);
         return (uint32_t)res;
     }
     if (r4 == 0u || r4 >= 0x20000000u || r5 < 0x80000000u) {
@@ -432,7 +468,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     uint32_t fb_i = 0xFFFFFFFFu, fb_va = 0u, fb_ph = 0u, fb_w0 = 0u;
     if (cnt > 0u && cnt < 4096u) {
         fh1_record_call(0x48565245u, recs[0], (cnt > 1u) ? recs[1] : 0u, (cnt > 2u) ? recs[2] : 0u, (cnt > 3u) ? recs[3] : 0u, (cnt > 4u) ? recs[4] : 0u);
-        if (g_fh1_launched >= 1u) flush_log_to_hdd();
+        if (g_in_facade) fac_trace_line(0x48565245u, (uint32_t)res, cnt, recs[0], dep_base, r5);
         for (uint32_t i = 0; i < cnt; i++) {
             uint32_t va = recs[i];
             if (va < 0x80000000u) {
@@ -474,7 +510,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     if (idx < 64u) { g_hv17_ords[idx] = ((uint32_t)cnt << 16) | (patched & 0xFFFFu); g_hv17_cnt = idx + 1u; }
     if (bad) fh1_record_call(0x48564244u, bad, fb_i, fb_va, fb_ph, fb_w0);
     fh1_record_call(0x48563137u, (uint32_t)res, r4, r5, ((uint32_t)cnt << 16) | patched, dep_base);
-    if (g_fh1_launched >= 1u) flush_log_to_hdd();
+    if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, ((uint32_t)cnt << 16) | patched, bad, fb_va, dep_base);
     return 0u;
 }
 static void *g_pfn_rtf = 0;
@@ -539,10 +575,6 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 }
             }
         }
-    }
-    if (g_fh1_launched >= 1u) {
-        fh1_record_call(0x48563138u, r3, r4, r5, (uint32_t)is_xex2, (uint32_t)patched);
-        flush_log_to_hdd();
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
     uint32_t w0 = (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) ? *(volatile uint32_t *)buf_va : 0u;
@@ -1167,7 +1199,9 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
             flush_log_to_hdd();
         }
     }
+    if (is_facade) g_in_facade = 1;
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
+    g_in_facade = 0;
     if (is_facade) {
         uint32_t out_h = (st >= 0 && min_ver >= 0x10000u && min_ver < 0xC0000000u && (min_ver & 3u) == 0u) ? *(volatile uint32_t *)min_ver : 0u;
         g_xmedia_st = (uint32_t)st;
@@ -1462,8 +1496,8 @@ void Fh1NotifyThreadC(void *param) {
                         g_fh1_log.krnl_orig_max = expand_krnl_eat_inplace(0x80040000u, g_krnl_stub_table);
                         /* keep krnl sec_info+0x160 untouched for sc 0x17 */
                     }
-                    uint32_t eb_sites[2] = { 0x800769DCu, 0x80078D74u };
-                    for (uint32_t k = 0; k < 2u; k++) {
+                    uint32_t eb_sites[1] = { 0x800769DCu };
+                    for (uint32_t k = 0; k < 1u; k++) {
                         if (*(volatile uint32_t *)eb_sites[k] == 0x4082001Cu) {
                             *(volatile uint32_t *)eb_sites[k] = 0x4800001Cu;
                             __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0\n\tsync\n\tisync" : : "r"(eb_sites[k]) : "memory");
