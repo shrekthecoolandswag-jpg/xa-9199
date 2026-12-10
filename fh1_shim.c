@@ -442,11 +442,12 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
         return (uint32_t)res;
     }
     uint32_t use_va = 0u;
-    if (imp_va >= 0x80000000u) {
+    if (r4 > 0u && r4 <= 0xFFFFu) {
+        use_va = 0x8E050000u + r4;
+    } else if (imp_va >= 0x00010000u) {
         uint32_t iph = g_pfn_mmp ? g_pfn_mmp((void *)imp_va) : 1u;
         if (iph && (!g_pfn_mmp || iph < 0x20000000u)) use_va = imp_va;
     }
-    if (!use_va && r4 > 0u && r4 <= 0xFFFFu) use_va = 0x8E050000u + r4;
     if (!use_va || r5 < 0x80000000u) {
         fh1_record_call(0x48563137u, (uint32_t)res, r3, r4, r5, imp_va);
         if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, imp_va, 0xBAD00002u);
