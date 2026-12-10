@@ -27,7 +27,45 @@
     NV64_THUNK Fh1CrashFlush, Fh1CrashFlushC
     NV64_THUNK Fh1StartExecHook, Fh1StartExecHookC
     NV64_THUNK Fh1LaunchTitleHook, Fh1LaunchTitleHookC
-    NV64_THUNK Fh1ThreadHook, Fh1ThreadHookC
+    .text
+    .globl Fh1ThreadHook
+    .p2align 2
+Fh1ThreadHook:
+    mflr 0
+    stwu 1, -240(1)
+    stw 0, 224(1)
+    std 3, 16(1)
+    std 4, 24(1)
+    std 5, 32(1)
+    std 6, 40(1)
+    std 7, 48(1)
+    std 8, 56(1)
+    std 9, 64(1)
+    std 10, 72(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    mr 3, 8
+    mr 4, 9
+    bl Fh1ThreadPreC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    ld 3, 16(1)
+    ld 4, 24(1)
+    ld 5, 32(1)
+    ld 6, 40(1)
+    ld 7, 48(1)
+    ld 8, 56(1)
+    ld 9, 64(1)
+    ld 10, 72(1)
+    lwz 0, 224(1)
+    mtlr 0
+    addi 1, 1, 240
+    lis 11, (d_thread + 24)@ha
+    lwz 11, (d_thread + 24)@l(11)
+    mtctr 11
+    bctr
     NV64_THUNK Fh1Thread255Hook, Fh1Thread255HookC
     NV64_THUNK Fh1EntryProbe, Fh1EntryProbeC
     NV64_THUNK Fh1GetProcHook, Fh1GetProcHookC

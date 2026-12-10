@@ -578,7 +578,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     static uint32_t hv18_seen = 0u;
     if (hv18_seen < 48u || is_xex2 || patched || res != 0 || g_fh1_stream >= 2) {
         hv18_seen++;
-        uint32_t r4_w0 = ((r4 >= 0x80000000u && r4 < 0xC0000000u && (r4 & 3u) == 0u) ? *(volatile uint32_t *)r4 : 0xBAD00000u);
+        uint32_t r4_w0 = r4;
         fh1_record_call(0x48563138 /* HV18 */, res, r4_w0, r3, r4, r5);
     }
     return res;
@@ -1061,17 +1061,15 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
     return ((fn_t)d_startexec.trampoline)(mod);
 }
 
-static struct detour d_thread = {0};
+struct detour d_thread = {0};
 extern NTSTATUS Fh1ThreadHook(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2);
-NTSTATUS Fh1ThreadHookC(void *r3, uint32_t r4, uint32_t r5, uint32_t r6, void *r7, void *r8, void *r9, uint32_t r10, uint32_t s1, void *s2) {
+void Fh1ThreadPreC(void *r8, void *r9) {
     uint32_t sr = (uint32_t)(uintptr_t)r8;
     uint32_t sc = (uint32_t)(uintptr_t)r9;
     uint32_t ep = (sr >= 0x82000000u && sr < 0x84000000u) ? sr : ((sc >= 0x82000000u && sc < 0x84000000u) ? sc : 0u);
     if (g_fh1_launched && ep) {
         fh1_decrypt_pal_image_direct(ep);
     }
-    typedef NTSTATUS (*fn_thr_t)(void *, uint32_t, uint32_t, uint32_t, void *, void *, void *, uint32_t, uint32_t, void *);
-    return ((fn_thr_t)d_thread.trampoline)(r3, r4, r5, r6, r7, r8, r9, r10, s1, s2);
 }
 
 static struct detour d_thread255 = {0};
