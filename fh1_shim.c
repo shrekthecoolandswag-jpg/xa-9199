@@ -64,11 +64,10 @@ static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
 static volatile int  g_fh1_launched = 0;
 static volatile uint32_t g_xam_base = 0;
-static volatile uint32_t g_vdswap_cnt = 0;
+static volatile int g_flush_lock = 0;
 static volatile uint32_t g_xmedia_st = 0;
 static volatile uint32_t g_xmedia_mod = 0;
 static volatile uint32_t g_getproc_cnt = 0;
-static struct detour d_vdswap = {0};
 
 static uint32_t g_krnl_eat[1200] = {1};
 static uint32_t g_xam_eat[2500]  = {1};
@@ -808,20 +807,20 @@ static void flush_log_to_hdd(void);
 NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
-    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    if (tid == 0x4D5309C9u) g_getproc_cnt++;
-    if (!mod || (uint32_t)(uintptr_t)mod == 0x82000000u) {
-        if (tid == 0x4D5309C9u) {
-            fh1_record_call(0x47505243u, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)(uintptr_t)mod, 0xBAD00001u, 0x4D5309C9u);
-        }
+    if (g_fh1_launched && (uint32_t)(uintptr_t)mod == 0x82000000u) {
+        fh1_record_call(0x47505243u, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)(uintptr_t)mod, 0xBAD00001u, 0x4D5309C9u);
         if (out_addr) *out_addr = (void *)VA_STUB_MISS;
         return 0;
     }
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
-    if (tid == 0x4D5309C9u && g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
-        fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
-    }
-    if ((st < 0 || !out_addr || !*out_addr) && tid == 0x4D5309C9u) {
+    if (g_fh1_launched) {
+        uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+        if (tid == 0x4D5309C9u) {
+            g_getproc_cnt++;
+            if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
+                fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
+            }
+            if (st < 0 || !out_addr || !*out_addr) {
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
@@ -838,6 +837,8 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
             }
         }
         return 0;
+            }
+        }
     }
     return st;
 }
@@ -1038,16 +1039,7 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
             flush_icache_word(&p_fb[1]);
         }
 
-        /* 2. Patch 0x82481324 (XMediaFacade null check) -> b 0x82481330; nop */
-        uint32_t ph_xm = g_pfn_mmp((void *)0x82481324u);
-        if (ph_xm && ph_xm < 0x20000000u) {
-            volatile uint32_t *p_xm = (volatile uint32_t *)(0x80000000u | ph_xm);
-            p_xm[0] = 0x4800000Cu; /* b 0x82481330 (take success path) */
-            p_xm[1] = 0x60000000u; /* nop */
-            flush_icache_word(&p_xm[0]);
-            flush_icache_word(&p_xm[1]);
-            fh1_record_call(0x534B4950u /* SKIP */, 0x82481324u, p_xm[0], p_xm[1], ph_fb, 0u);
-        }
+        fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, ph_fb, 0u, 0u, 0u);
         flush_log_to_hdd();
     }
     return ((fn_t)d_startexec.trampoline)(mod);
@@ -1149,11 +1141,12 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
             uint32_t r0 = ((fn_sc19_t)sc19_va)(0u);
             uint32_t r1 = ((fn_sc19_t)sc19_va)(1u);
             fh1_record_call(0x53433139u /* SC19 */, r0, r1, (uint32_t)(uintptr_t)mod, flags, min_ver);
+            flush_log_to_hdd();
         }
     }
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
     if (is_facade) {
-        uint32_t out_h = (min_ver && min_ver >= 0x80000000u && (min_ver & 3u) == 0u) ? *(volatile uint32_t *)min_ver : 0u;
+        uint32_t out_h = (st >= 0 && min_ver >= 0x10000u && min_ver < 0xC0000000u && (min_ver & 3u) == 0u) ? *(volatile uint32_t *)min_ver : 0u;
         g_xmedia_st = (uint32_t)st;
         if (st >= 0 && out_h && __builtin_strstr(name, "XMedia") != 0) g_xmedia_mod = out_h;
         log_xex_event(0x46414344u /* FACD */, (uint32_t)st, out_h, name);
@@ -1187,6 +1180,7 @@ static void hex8(char *dst, uint32_t v)
 
 static void flush_log_to_hdd(void)
 {
+    while (__sync_lock_test_and_set(&g_flush_lock, 1)) {}
     static char out[16384];
     char *p = out;
     const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
@@ -1237,6 +1231,7 @@ static void flush_log_to_hdd(void)
         smc[0] = 0x99; smc[1] = 0x01; smc[2] = 0xF0;
         /* no LED lock */
     }
+    __sync_lock_release(&g_flush_lock);
 }
 
 extern void Fh1SysFlushThread(void *param);
@@ -1488,28 +1483,6 @@ void Fh1NotifyThreadC(void *param) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp; XexGetProcedureAddress(krnl, 354, &g_pfn_aeskey); XexGetProcedureAddress(krnl, 356, &g_pfn_aescbc);
             void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
-            void *p_vdswap = 0;
-            XexGetProcedureAddress(krnl, 617 /* VdSwap */, &p_vdswap);
-            if (p_vdswap && g_hv18_addr) {
-                volatile uint32_t *pool = (volatile uint32_t *)VA_POOL_BASE;
-                uint32_t cnt_va = (uint32_t)(uintptr_t)&g_vdswap_cnt;
-                uint32_t trp_ptr_va = (uint32_t)(uintptr_t)&d_vdswap.trampoline;
-                pool[40] = 0x3D600000u | (cnt_va >> 16);
-                pool[41] = 0x616B0000u | (cnt_va & 0xFFFFu);
-                pool[42] = 0x818B0000u;
-                pool[43] = 0x398C0001u;
-                pool[44] = 0x918B0000u;
-                pool[45] = 0x3D600000u | (trp_ptr_va >> 16);
-                pool[46] = 0x616B0000u | (trp_ptr_va & 0xFFFFu);
-                pool[47] = 0x816B0000u;
-                pool[48] = 0x7D6903A6u;
-                pool[49] = 0x4E800420u;
-                for (uint32_t off = 0xA0u; off < 0xD0u; off += 32u) {
-                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)VA_POOL_BASE + off) : "memory");
-                }
-                __asm__ volatile ("sync\n\tisync" ::: "memory");
-                detour_install(&d_vdswap, "VdSwap", p_vdswap, (const void *)(VA_POOL_BASE + 40u * 4u));
-            }
         }
     }
 
@@ -1522,6 +1495,7 @@ void Fh1NotifyThreadC(void *param) {
             ((pfnPsCreateSystemThread)p_ps)(&sh, 0x1FFFFFu, NULL, NULL, NULL, Fh1SysFlushThread, NULL);
         }
     }
+    flush_log_to_hdd();
     g_dash_ready = 1;
     /* no red ring lock */
 
@@ -1544,13 +1518,13 @@ void Fh1NotifyThreadC(void *param) {
                     if (idx < LOG_CAP) {
                         beat_idx = idx;
                         beats_logged++;
-                        fh1_record_call(0x42454154u /* BEAT */, secs, tid, g_vdswap_cnt, g_xmedia_st, g_getproc_cnt);
+                        fh1_record_call(0x42454154u /* BEAT */, secs, tid, g_xmedia_st, g_xmedia_mod, g_getproc_cnt);
                     }
                 } else {
                     g_fh1_log.entries[beat_idx].ord = secs;
                     g_fh1_log.entries[beat_idx].lr  = tid;
-                    g_fh1_log.entries[beat_idx].r3  = g_vdswap_cnt;
-                    g_fh1_log.entries[beat_idx].r4  = g_xmedia_st;
+                    g_fh1_log.entries[beat_idx].r3  = g_xmedia_st;
+                    g_fh1_log.entries[beat_idx].r4  = g_xmedia_mod;
                     g_fh1_log.entries[beat_idx].r5  = g_getproc_cnt;
                 }
                 need_flush = 1;
