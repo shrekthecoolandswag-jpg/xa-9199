@@ -189,25 +189,18 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
             eat[203] = eat_is_be ? w204_rva : __builtin_bswap32(w204_rva);
         }
     }
-    for (uint32_t i = 797; i < 860; i++) {
-        uint32_t rva = stub_table[i] - image_base;
-        eat[i] = eat_is_be ? rva : __builtin_bswap32(rva);
-    }
     {
         uint32_t sha_ords[3] = { 798u, 802u, 803u };
         uint32_t src_ords[3] = { 398u, 399u, 400u };
         for (uint32_t k = 0; k < 3u; k++) {
             uint32_t srva = eat_is_be ? eat[src_ords[k]] : __builtin_bswap32(eat[src_ords[k]]);
-            eat[sha_ords[k]] = eat[src_ords[k]];
             stub_table[sha_ords[k]] = image_base + srva;
         }
     }
-    for (uint32_t off = 0; off < 860u * 4u; off += 128u) {
+    for (uint32_t off = 0; off < num_funcs * 4u; off += 128u) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)eat + off) : "memory");
     }
-    __asm__ volatile ("sync" ::: "memory");
-    wr_le32(&exp_dir[5], 860);
-    __asm__ volatile ("dcbst 0, %0\n\tsync\n\tisync\n\t" : : "r"(exp_dir) : "memory");
+    __asm__ volatile ("sync\n\tisync" ::: "memory");
     return num_funcs;
 }
 
@@ -1116,6 +1109,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
         }
         fh1_record_call(0x4C494D47 /* LIMG */, (uint32_t)st, caller_lr, min_ver, n0, n1);
     }
+    if (g_dash_ready) flush_log_to_hdd();
     if (name && __builtin_strlen(name) >= 9 && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
         uint32_t ep_va = 0u, ep_op = 0u;
@@ -1168,6 +1162,7 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
         return st;
     }
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
+    { static uint32_t lexe_fl = 0u; if (g_dash_ready && lexe_fl < 4u) { lexe_fl++; flush_log_to_hdd(); } }
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
         if (n > 64) n = 64;
@@ -1391,7 +1386,7 @@ void Fh1NotifyThreadC(void *param) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
         }
-        g_fh1_log.xam_orig_max = expand_xex_sec_exports((uint32_t)(uintptr_t)xam, xam_base, g_xam_xex_exp, 3000u, 1);
+        /* keep xam sec_info+0x160 untouched for Guide/XeXMenu & sc 0x17 */
     }
 
     if (krnl) {
