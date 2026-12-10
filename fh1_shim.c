@@ -398,6 +398,10 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
+        if (g_fh1_launched >= 1u) {
+            fh1_record_call(0x48563137u, (uint32_t)res, r4, r5, 1u, 0u);
+            flush_log_to_hdd();
+        }
         return (uint32_t)res;
     }
     if (r4 == 0u || r4 >= 0x20000000u || r5 < 0x80000000u) {
@@ -417,13 +421,17 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     uint32_t hdr_base = exp_hdr[0x20u / 4u] << 16;
     uint32_t dep_base = (hdr_base >= 0x80000000u) ? hdr_base : 0x80040000u;
     if (hdr_base < 0x80000000u && cnt > 0u && cnt < 4096u && recs[0] >= 0x80000000u) {
-        uint32_t fw = *va_to_kptr(recs[0]);
-        if (((fw >> 16) & 0xFFu) == 1u && g_xam_base) dep_base = g_xam_base;
+        uint32_t r0ph = g_pfn_mmp ? g_pfn_mmp((void *)recs[0]) : 1u;
+        if (r0ph && (!g_pfn_mmp || r0ph < 0x20000000u)) {
+            uint32_t fw = *va_to_kptr(recs[0]);
+            if (((fw >> 16) & 0xFFu) == 1u && g_xam_base) dep_base = g_xam_base;
+        }
     }
     uint32_t patched = 0u, bad = 0u;
     uint32_t fb_i = 0xFFFFFFFFu, fb_va = 0u, fb_ph = 0u, fb_w0 = 0u;
     if (cnt > 0u && cnt < 4096u) {
         fh1_record_call(0x48565245u, recs[0], (cnt > 1u) ? recs[1] : 0u, (cnt > 2u) ? recs[2] : 0u, (cnt > 3u) ? recs[3] : 0u, (cnt > 4u) ? recs[4] : 0u);
+        if (g_fh1_launched >= 1u) flush_log_to_hdd();
         for (uint32_t i = 0; i < cnt; i++) {
             uint32_t va = recs[i];
             if (va < 0x80000000u) {
@@ -465,6 +473,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
     if (idx < 64u) { g_hv17_ords[idx] = ((uint32_t)cnt << 16) | (patched & 0xFFFFu); g_hv17_cnt = idx + 1u; }
     if (bad) fh1_record_call(0x48564244u, bad, fb_i, fb_va, fb_ph, fb_w0);
     fh1_record_call(0x48563137u, (uint32_t)res, r4, r5, ((uint32_t)cnt << 16) | patched, dep_base);
+    if (g_fh1_launched >= 1u) flush_log_to_hdd();
     return 0u;
 }
 static void *g_pfn_rtf = 0;
@@ -529,6 +538,10 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 }
             }
         }
+    }
+    if (g_fh1_launched >= 1u) {
+        fh1_record_call(0x48563138u, r3, r4, r5, (uint32_t)is_xex2, (uint32_t)patched);
+        flush_log_to_hdd();
     }
     uint32_t res = ((fn_hv18_t)g_hv18_addr)(r3, r4, r5, r6);
     uint32_t w0 = (buf_va && r4 >= 0x1000u && (buf_va & 0xFu) == 0u) ? *(volatile uint32_t *)buf_va : 0u;
@@ -1112,6 +1125,7 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
     if (g_dash_ready) flush_log_to_hdd();
     if (name && __builtin_strlen(name) >= 9 && name[0] == '\\' && name[8] == 'C') { /* \Device\CdRom0\default.xex */
         g_fh1_launched = 1;
+        { HMODULE k = 0; XexGetModuleHandle("xboxkrnl.exe", &k); if (k) spoof_kernel_version(k); }
         uint32_t ep_va = 0u, ep_op = 0u;
         if (g_pfn_mmp) {
             uint32_t pe_ph = g_pfn_mmp((void *)0x82000000u);
@@ -1312,7 +1326,7 @@ void Fh1NotifyThreadC(void *param) {
     interval = -20000000LL;
     KeDelayExecutionThread(0, 0, &interval);
 
-    if (krnl) spoof_kernel_version(krnl);
+    /* Defer XboxKrnlVersion=17559 until FH1 launches so 9199 plugins/games stay on 9199 */
 
     /* Locate and patch the ONLY STATUS_REVISION_MISMATCH (0xC0000059) in xboxkrnl .text (0x800B0000..0x800C8000) */
     for (uint32_t va = 0x80060000u; va < 0x80130000u; va += 4) {
