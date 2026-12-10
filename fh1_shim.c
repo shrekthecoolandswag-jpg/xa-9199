@@ -104,6 +104,288 @@ static pfnHalSendSMCMessage    fn_HalSendSMCMessage    = (pfnHalSendSMCMessage)0
 static pfnXamGetCurrentTitleId fn_XamGetCurrentTitleId = (pfnXamGetCurrentTitleId)0;
 static pfnXNotifyQueueUI       fn_XNotifyQueueUI       = (pfnXNotifyQueueUI)0;
 
+/* Real XeCrypt SHA-256 / SHA-384 / SHA-512 for 9199 (4-byte aligned, .bss = 0) */
+typedef struct {
+    uint32_t count;
+    uint32_t state[8];
+    uint8_t  buffer[64];
+} fh1_sha256_ctx_t;
+
+typedef struct {
+    uint32_t count_hi;
+    uint32_t count_lo;
+    uint32_t state[16];
+    uint8_t  buffer[128];
+} fh1_sha512_ctx_t;
+
+static inline uint32_t fh1_rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
+static inline uint64_t fh1_rotr64(uint64_t x, uint32_t n) { return (x >> n) | (x << (64u - n)); }
+
+static void fh1_sha256_block(uint32_t state[8], const uint8_t blk[64]) {
+    static const uint32_t K[64] = {
+        0x428A2F98u, 0x71374491u, 0xB5C0FBCFu, 0xE9B5DBA5u, 0x3956C25Bu, 0x59F111F1u, 0x923F82A4u, 0xAB1C5ED5u,
+        0xD807AA98u, 0x12835B01u, 0x243185BEu, 0x550C7DC3u, 0x72BE5D74u, 0x80DEB1FEu, 0x9BDC06A7u, 0xC19BF174u,
+        0xE49B69C1u, 0xEFBE4786u, 0x0FC19DC6u, 0x240CA1CCu, 0x2DE92C6Fu, 0x4A7484AAu, 0x5CB0A9DCu, 0x76F988DAu,
+        0x983E5152u, 0xA831C66Du, 0xB00327C8u, 0xBF597FC7u, 0xC6E00BF3u, 0xD5A79147u, 0x06CA6351u, 0x14292967u,
+        0x27B70A85u, 0x2E1B2138u, 0x4D2C6DFCu, 0x53380D13u, 0x650A7354u, 0x766A0ABBu, 0x81C2C92Eu, 0x92722C85u,
+        0xA2BFE8A1u, 0xA81A664Bu, 0xC24B8B70u, 0xC76C51A3u, 0xD192E819u, 0xD6990624u, 0xF40E3585u, 0x106AA070u,
+        0x19A4C116u, 0x1E376C08u, 0x2748774Cu, 0x34B0BCB5u, 0x391C0CB3u, 0x4ED8AA4Au, 0x5B9CCA4Fu, 0x682E6FF3u,
+        0x748F82EEu, 0x78A5636Fu, 0x84C87814u, 0x8CC70208u, 0x90BEFFFAu, 0xA4506CEBu, 0xBEF9A3F7u, 0xC67178F2u
+    };
+    uint32_t W[64];
+    for (uint32_t i = 0; i < 16u; i++) {
+        W[i] = ((uint32_t)blk[i * 4u] << 24) | ((uint32_t)blk[i * 4u + 1u] << 16) |
+               ((uint32_t)blk[i * 4u + 2u] << 8) | (uint32_t)blk[i * 4u + 3u];
+    }
+    for (uint32_t i = 16u; i < 64u; i++) {
+        uint32_t s0 = fh1_rotr32(W[i - 15u], 7u) ^ fh1_rotr32(W[i - 15u], 18u) ^ (W[i - 15u] >> 3);
+        uint32_t s1 = fh1_rotr32(W[i - 2u], 17u) ^ fh1_rotr32(W[i - 2u], 19u) ^ (W[i - 2u] >> 10);
+        W[i] = W[i - 16u] + s0 + W[i - 7u] + s1;
+    }
+    uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+    uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
+    for (uint32_t i = 0; i < 64u; i++) {
+        uint32_t S1 = fh1_rotr32(e, 6u) ^ fh1_rotr32(e, 11u) ^ fh1_rotr32(e, 25u);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + K[i] + W[i];
+        uint32_t S0 = fh1_rotr32(a, 2u) ^ fh1_rotr32(a, 13u) ^ fh1_rotr32(a, 22u);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+    state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+}
+
+void Fh1XeCryptSha256Init(fh1_sha256_ctx_t *ctx) {
+    static const uint32_t IV[8] = {
+        0x6A09E667u, 0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au, 0x510E527Fu, 0x9B05688Cu, 0x1F83D9ABu, 0x5BE0CD19u
+    };
+    if (!ctx) return;
+    ctx->count = 0u;
+    for (uint32_t i = 0; i < 8u; i++) ctx->state[i] = IV[i];
+}
+
+void Fh1XeCryptSha256Update(fh1_sha256_ctx_t *ctx, const uint8_t *inp, uint32_t len) {
+    if (!ctx || !inp || !len) return;
+    uint32_t idx = ctx->count & 63u;
+    ctx->count += len;
+    if (idx) {
+        uint32_t fill = 64u - idx;
+        if (len < fill) {
+            for (uint32_t i = 0; i < len; i++) ctx->buffer[idx + i] = inp[i];
+            return;
+        }
+        for (uint32_t i = 0; i < fill; i++) ctx->buffer[idx + i] = inp[i];
+        fh1_sha256_block(ctx->state, ctx->buffer);
+        inp += fill;
+        len -= fill;
+    }
+    while (len >= 64u) {
+        fh1_sha256_block(ctx->state, inp);
+        inp += 64u;
+        len -= 64u;
+    }
+    for (uint32_t i = 0; i < len; i++) ctx->buffer[i] = inp[i];
+}
+
+void Fh1XeCryptSha256Final(fh1_sha256_ctx_t *ctx, uint8_t *out, uint32_t out_len) {
+    if (!ctx) return;
+    uint32_t idx = ctx->count & 63u;
+    uint64_t bits = ((uint64_t)ctx->count) << 3;
+    ctx->buffer[idx++] = 0x80u;
+    if (idx > 56u) {
+        while (idx < 64u) ctx->buffer[idx++] = 0u;
+        fh1_sha256_block(ctx->state, ctx->buffer);
+        idx = 0u;
+    }
+    while (idx < 56u) ctx->buffer[idx++] = 0u;
+    for (uint32_t i = 0; i < 8u; i++) {
+        ctx->buffer[56u + i] = (uint8_t)(bits >> ((7u - i) * 8u));
+    }
+    fh1_sha256_block(ctx->state, ctx->buffer);
+    if (out && out_len) {
+        uint32_t n = (out_len < 32u) ? out_len : 32u;
+        for (uint32_t i = 0; i < n; i++) {
+            out[i] = (uint8_t)(ctx->state[i >> 2] >> ((3u - (i & 3u)) * 8u));
+        }
+    }
+}
+
+void Fh1XeCryptSha256(const uint8_t *p1, uint32_t l1, const uint8_t *p2, uint32_t l2,
+                     const uint8_t *p3, uint32_t l3, uint8_t *out, uint32_t out_len) {
+    fh1_sha256_ctx_t ctx;
+    Fh1XeCryptSha256Init(&ctx);
+    Fh1XeCryptSha256Update(&ctx, p1, l1);
+    Fh1XeCryptSha256Update(&ctx, p2, l2);
+    Fh1XeCryptSha256Update(&ctx, p3, l3);
+    Fh1XeCryptSha256Final(&ctx, out, out_len);
+}
+
+static void fh1_sha512_block(uint32_t s32[16], const uint8_t blk[128]) {
+    static const uint64_t K[80] = {
+        0x428A2F98D728AE22ULL, 0x7137449123EF65CDULL, 0xB5C0FBCFEC4D3B2FULL, 0xE9B5DBA58189DBBCULL,
+        0x3956C25BF348B538ULL, 0x59F111F1B605D019ULL, 0x923F82A4AF194F9BULL, 0xAB1C5ED5DA6D8118ULL,
+        0xD807AA98A3030242ULL, 0x12835B0145706FBEULL, 0x243185BE4EE4B28CULL, 0x550C7DC3D5FFB4E2ULL,
+        0x72BE5D74F27B896FULL, 0x80DEB1FE3B1696B1ULL, 0x9BDC06A725C71235ULL, 0xC19BF174CF692694ULL,
+        0xE49B69C19EF14AD2ULL, 0xEFBE4786384F25E3ULL, 0x0FC19DC68B8CD5B5ULL, 0x240CA1CC77AC9C65ULL,
+        0x2DE92C6F592B0275ULL, 0x4A7484AA6EA6E483ULL, 0x5CB0A9DCBD41FBD4ULL, 0x76F988DA831153B5ULL,
+        0x983E5152EE66DFABULL, 0xA831C66D2DB43210ULL, 0xB00327C898FB213FULL, 0xBF597FC7BEEF0EE4ULL,
+        0xC6E00BF33DA88FC2ULL, 0xD5A79147930AA725ULL, 0x06CA6351E003826FULL, 0x142929670A0E6E70ULL,
+        0x27B70A8546D22FFCULL, 0x2E1B21385C26C926ULL, 0x4D2C6DFC5AC42AEDULL, 0x53380D139D95B3DFULL,
+        0x650A73548BAF63DEULL, 0x766A0ABB3C77B2A8ULL, 0x81C2C92E47EDAEE6ULL, 0x92722C851482353BULL,
+        0xA2BFE8A14CF10364ULL, 0xA81A664BBC423001ULL, 0xC24B8B70D0F89791ULL, 0xC76C51A30654BE30ULL,
+        0xD192E819D6EF5218ULL, 0xD69906245565A910ULL, 0xF40E35855771202AULL, 0x106AA07032BBD1B8ULL,
+        0x19A4C116B8D2D0C8ULL, 0x1E376C085141AB53ULL, 0x2748774CDF8EEB99ULL, 0x34B0BCB5E19B48A8ULL,
+        0x391C0CB3C5C95A63ULL, 0x4ED8AA4AE3418ACBULL, 0x5B9CCA4F7763E373ULL, 0x682E6FF3D6B2B8A3ULL,
+        0x748F82EE5DEFB2FCULL, 0x78A5636F43172F60ULL, 0x84C87814A1F0AB72ULL, 0x8CC702081A6439ECULL,
+        0x90BEFFFA23631E28ULL, 0xA4506CEBDE82BDE9ULL, 0xBEF9A3F7B2C67915ULL, 0xC67178F2E372532BULL,
+        0xCA273ECEEA26619CULL, 0xD186B8C721C0C207ULL, 0xEADA7DD6CDE0EB1EULL, 0xF57D4F7FEE6ED178ULL,
+        0x06F067AA72176FBAULL, 0x0A637DC5A2C898A6ULL, 0x113F9804BEF90DAEULL, 0x1B710B35131C471BULL,
+        0x28DB77F523047D84ULL, 0x32CAAB7B40C72493ULL, 0x3C9EBE0A15C9BEBCULL, 0x431D67C49C100D4CULL,
+        0x4CC5D4BECB3E42B6ULL, 0x597F299CFC657E2AULL, 0x5FCB6FAB3AD6FAECULL, 0x6C44198C4A475817ULL
+    };
+    uint64_t S[8], W[80];
+    for (uint32_t i = 0; i < 8u; i++) {
+        S[i] = ((uint64_t)s32[i * 2u] << 32) | (uint64_t)s32[i * 2u + 1u];
+    }
+    for (uint32_t i = 0; i < 16u; i++) {
+        uint64_t v = 0;
+        for (uint32_t j = 0; j < 8u; j++) v = (v << 8) | (uint64_t)blk[i * 8u + j];
+        W[i] = v;
+    }
+    for (uint32_t i = 16u; i < 80u; i++) {
+        uint64_t s0 = fh1_rotr64(W[i - 15u], 1u) ^ fh1_rotr64(W[i - 15u], 8u) ^ (W[i - 15u] >> 7);
+        uint64_t s1 = fh1_rotr64(W[i - 2u], 19u) ^ fh1_rotr64(W[i - 2u], 61u) ^ (W[i - 2u] >> 6);
+        W[i] = W[i - 16u] + s0 + W[i - 7u] + s1;
+    }
+    uint64_t a = S[0], b = S[1], c = S[2], d = S[3];
+    uint64_t e = S[4], f = S[5], g = S[6], h = S[7];
+    for (uint32_t i = 0; i < 80u; i++) {
+        uint64_t S1 = fh1_rotr64(e, 14u) ^ fh1_rotr64(e, 18u) ^ fh1_rotr64(e, 41u);
+        uint64_t ch = (e & f) ^ ((~e) & g);
+        uint64_t t1 = h + S1 + ch + K[i] + W[i];
+        uint64_t S0 = fh1_rotr64(a, 28u) ^ fh1_rotr64(a, 34u) ^ fh1_rotr64(a, 39u);
+        uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint64_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    S[0] += a; S[1] += b; S[2] += c; S[3] += d;
+    S[4] += e; S[5] += f; S[6] += g; S[7] += h;
+    for (uint32_t i = 0; i < 8u; i++) {
+        s32[i * 2u]      = (uint32_t)(S[i] >> 32);
+        s32[i * 2u + 1u] = (uint32_t)S[i];
+    }
+}
+
+void Fh1XeCryptSha512Init(fh1_sha512_ctx_t *ctx) {
+    static const uint64_t IV[8] = {
+        0x6A09E667F3BCC908ULL, 0xBB67AE8584CAA73BULL, 0x3C6EF372FE94F82BULL, 0xA54FF53A5F1D36F1ULL,
+        0x510E527FADE682D1ULL, 0x9B05688C2B3E6C1FULL, 0x1F83D9ABFB41BD6BULL, 0x5BE0CD19137E2179ULL
+    };
+    if (!ctx) return;
+    ctx->count_hi = 0u;
+    ctx->count_lo = 0u;
+    for (uint32_t i = 0; i < 8u; i++) {
+        ctx->state[i * 2u]      = (uint32_t)(IV[i] >> 32);
+        ctx->state[i * 2u + 1u] = (uint32_t)IV[i];
+    }
+}
+
+void Fh1XeCryptSha384Init(fh1_sha512_ctx_t *ctx) {
+    static const uint64_t IV[8] = {
+        0xCBBB9D5DC1059ED8ULL, 0x629A292A367CD507ULL, 0x9159015A3070DD17ULL, 0x152FECD8F70E5939ULL,
+        0x67332667FFC00B31ULL, 0x8EB44A8768581511ULL, 0xDB0C2E0D64F98FA7ULL, 0x47B5481DBEFA4FA4ULL
+    };
+    if (!ctx) return;
+    ctx->count_hi = 0u;
+    ctx->count_lo = 0u;
+    for (uint32_t i = 0; i < 8u; i++) {
+        ctx->state[i * 2u]      = (uint32_t)(IV[i] >> 32);
+        ctx->state[i * 2u + 1u] = (uint32_t)IV[i];
+    }
+}
+
+void Fh1XeCryptSha512Update(fh1_sha512_ctx_t *ctx, const uint8_t *inp, uint32_t len) {
+    if (!ctx || !inp || !len) return;
+    uint32_t idx = ctx->count_lo & 127u;
+    uint32_t nlo = ctx->count_lo + len;
+    if (nlo < ctx->count_lo) ctx->count_hi++;
+    ctx->count_lo = nlo;
+    if (idx) {
+        uint32_t fill = 128u - idx;
+        if (len < fill) {
+            for (uint32_t i = 0; i < len; i++) ctx->buffer[idx + i] = inp[i];
+            return;
+        }
+        for (uint32_t i = 0; i < fill; i++) ctx->buffer[idx + i] = inp[i];
+        fh1_sha512_block(ctx->state, ctx->buffer);
+        inp += fill;
+        len -= fill;
+    }
+    while (len >= 128u) {
+        fh1_sha512_block(ctx->state, inp);
+        inp += 128u;
+        len -= 128u;
+    }
+    for (uint32_t i = 0; i < len; i++) ctx->buffer[i] = inp[i];
+}
+
+static void fh1_sha512_final_n(fh1_sha512_ctx_t *ctx, uint8_t *out, uint32_t out_len, uint32_t max_bytes) {
+    if (!ctx) return;
+    uint32_t idx = ctx->count_lo & 127u;
+    uint64_t bits_lo = (((uint64_t)ctx->count_hi) << 35) | (((uint64_t)ctx->count_lo) << 3);
+    uint64_t bits_hi = ((uint64_t)ctx->count_hi) >> 29;
+    ctx->buffer[idx++] = 0x80u;
+    if (idx > 112u) {
+        while (idx < 128u) ctx->buffer[idx++] = 0u;
+        fh1_sha512_block(ctx->state, ctx->buffer);
+        idx = 0u;
+    }
+    while (idx < 112u) ctx->buffer[idx++] = 0u;
+    for (uint32_t i = 0; i < 8u; i++) {
+        ctx->buffer[112u + i] = (uint8_t)(bits_hi >> ((7u - i) * 8u));
+        ctx->buffer[120u + i] = (uint8_t)(bits_lo >> ((7u - i) * 8u));
+    }
+    fh1_sha512_block(ctx->state, ctx->buffer);
+    if (out && out_len) {
+        uint32_t n = (out_len < max_bytes) ? out_len : max_bytes;
+        for (uint32_t i = 0; i < n; i++) {
+            out[i] = (uint8_t)(ctx->state[i >> 2] >> ((3u - (i & 3u)) * 8u));
+        }
+    }
+}
+
+void Fh1XeCryptSha512Final(fh1_sha512_ctx_t *ctx, uint8_t *out, uint32_t out_len) {
+    fh1_sha512_final_n(ctx, out, out_len, 64u);
+}
+
+void Fh1XeCryptSha384Final(fh1_sha512_ctx_t *ctx, uint8_t *out, uint32_t out_len) {
+    fh1_sha512_final_n(ctx, out, out_len, 48u);
+}
+
+void Fh1XeCryptSha512(const uint8_t *p1, uint32_t l1, const uint8_t *p2, uint32_t l2,
+                     const uint8_t *p3, uint32_t l3, uint8_t *out, uint32_t out_len) {
+    fh1_sha512_ctx_t ctx;
+    Fh1XeCryptSha512Init(&ctx);
+    Fh1XeCryptSha512Update(&ctx, p1, l1);
+    Fh1XeCryptSha512Update(&ctx, p2, l2);
+    Fh1XeCryptSha512Update(&ctx, p3, l3);
+    Fh1XeCryptSha512Final(&ctx, out, out_len);
+}
+
+void Fh1XeCryptSha384(const uint8_t *p1, uint32_t l1, const uint8_t *p2, uint32_t l2,
+                     const uint8_t *p3, uint32_t l3, uint8_t *out, uint32_t out_len) {
+    fh1_sha512_ctx_t ctx;
+    Fh1XeCryptSha384Init(&ctx);
+    Fh1XeCryptSha512Update(&ctx, p1, l1);
+    Fh1XeCryptSha512Update(&ctx, p2, l2);
+    Fh1XeCryptSha512Update(&ctx, p3, l3);
+    Fh1XeCryptSha384Final(&ctx, out, out_len);
+}
+
 static inline void flush_icache_word(volatile uint32_t *addr) {
     __asm__ volatile (
         "dcbst 0, %0\n\t"
@@ -190,12 +472,18 @@ static uint32_t expand_krnl_eat_inplace(uint32_t image_base, uint32_t *stub_tabl
         }
     }
     {
-        uint32_t sha_ords[3] = { 798u, 802u, 803u };
-        uint32_t src_ords[3] = { 398u, 399u, 400u };
-        for (uint32_t k = 0; k < 3u; k++) {
-            uint32_t srva = eat_is_be ? eat[src_ords[k]] : __builtin_bswap32(eat[src_ords[k]]);
-            stub_table[sha_ords[k]] = image_base + srva;
-        }
+        stub_table[783] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Init;
+        stub_table[784] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Update;
+        stub_table[785] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Final;
+        stub_table[786] = (uint32_t)(uintptr_t)Fh1XeCryptSha256;
+        stub_table[787] = (uint32_t)(uintptr_t)Fh1XeCryptSha384Init;
+        stub_table[788] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Update;
+        stub_table[791] = (uint32_t)(uintptr_t)Fh1XeCryptSha384Final;
+        stub_table[797] = (uint32_t)(uintptr_t)Fh1XeCryptSha384;
+        stub_table[798] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Init;
+        stub_table[802] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Update;
+        stub_table[803] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Final;
+        stub_table[804] = (uint32_t)(uintptr_t)Fh1XeCryptSha512;
     }
     for (uint32_t off = 0; off < num_funcs * 4u; off += 128u) {
         __asm__ volatile ("dcbst 0, %0" : : "r"((uint8_t *)eat + off) : "memory");
@@ -245,9 +533,18 @@ static uint32_t expand_xex_sec_exports(uint32_t mod_ptr, uint32_t image_base, ui
         ents[93] = VA_STUB_BC - image_base;
         ents[94] = VA_STUB_BC - image_base;
         if (ents[203] != miss_rva) ents[203] = VA_STUB_W204 - image_base;
-        ents[798] = ents[398];
-        ents[802] = ents[399];
-        ents[803] = ents[400];
+        ents[783] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Init - image_base;
+        ents[784] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Update - image_base;
+        ents[785] = (uint32_t)(uintptr_t)Fh1XeCryptSha256Final - image_base;
+        ents[786] = (uint32_t)(uintptr_t)Fh1XeCryptSha256 - image_base;
+        ents[787] = (uint32_t)(uintptr_t)Fh1XeCryptSha384Init - image_base;
+        ents[788] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Update - image_base;
+        ents[791] = (uint32_t)(uintptr_t)Fh1XeCryptSha384Final - image_base;
+        ents[797] = (uint32_t)(uintptr_t)Fh1XeCryptSha384 - image_base;
+        ents[798] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Init - image_base;
+        ents[802] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Update - image_base;
+        ents[803] = (uint32_t)(uintptr_t)Fh1XeCryptSha512Final - image_base;
+        ents[804] = (uint32_t)(uintptr_t)Fh1XeCryptSha512 - image_base;
         ents[844] = VA_STUB_ONE - image_base;
     } else if (is_xam && new_max > 2181u) {
         ents[2180] = VA_XAM_2181 - image_base;
@@ -324,11 +621,6 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
     if (!is_xam) {
         switch (ord) {
         case 781u: return (uint32_t)(uintptr_t)Fh1MissK_781;
-        case 784u: return (uint32_t)(uintptr_t)Fh1MissK_784;
-        case 785u: return (uint32_t)(uintptr_t)Fh1MissK_785;
-        case 786u: return (uint32_t)(uintptr_t)Fh1MissK_786;
-        case 788u: return (uint32_t)(uintptr_t)Fh1MissK_788;
-        case 789u: return (uint32_t)(uintptr_t)Fh1MissK_789;
         case 818u: return (uint32_t)(uintptr_t)Fh1MissK_818;
         case 820u: return (uint32_t)(uintptr_t)Fh1MissK_820;
         case 821u: return (uint32_t)(uintptr_t)Fh1MissK_821;
@@ -379,14 +671,22 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
         if (rva && (dep_base + rva) != VA_STUB_MISS) return dep_base + rva;
     }
     if (lib_idx == 0u) {
-        uint32_t map = 0u;
-        if (ord == 799u) map = 399u;
-        else if (ord == 803u) map = 400u;
-        else if (ord == 804u) map = 401u;
-        if (map && exp_tbl && (map - 1u) < exp_cnt && exp_tbl[map - 1u]) {
-            return dep_base + exp_tbl[map - 1u];
+        switch (ord) {
+        case 784u: return (uint32_t)(uintptr_t)Fh1XeCryptSha256Init;
+        case 785u: return (uint32_t)(uintptr_t)Fh1XeCryptSha256Update;
+        case 786u: return (uint32_t)(uintptr_t)Fh1XeCryptSha256Final;
+        case 787u: return (uint32_t)(uintptr_t)Fh1XeCryptSha256;
+        case 788u: return (uint32_t)(uintptr_t)Fh1XeCryptSha384Init;
+        case 789u: return (uint32_t)(uintptr_t)Fh1XeCryptSha512Update;
+        case 792u: return (uint32_t)(uintptr_t)Fh1XeCryptSha384Final;
+        case 798u: return (uint32_t)(uintptr_t)Fh1XeCryptSha384;
+        case 799u: return (uint32_t)(uintptr_t)Fh1XeCryptSha512Init;
+        case 803u: return (uint32_t)(uintptr_t)Fh1XeCryptSha512Update;
+        case 804u: return (uint32_t)(uintptr_t)Fh1XeCryptSha512Final;
+        case 805u: return (uint32_t)(uintptr_t)Fh1XeCryptSha512;
+        case 845u: return VA_STUB_ONE;
+        default: break;
         }
-        if (ord == 845u) return VA_STUB_ONE;
         uint32_t m = lookup_miss_stub(0u, ord);
         return m ? m : VA_STUB_MISS;
     }
