@@ -435,19 +435,24 @@ static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uin
     }
     __sync_lock_release(&g_fac_lock);
 }
-uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5) {
+uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
-        if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, 1u, 0u);
+        if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, imp_va, 1u);
         return (uint32_t)res;
     }
-    if (r4 == 0u || r4 >= 0x20000000u || r5 < 0x80000000u) {
-        fh1_record_call(0x48563137u, (uint32_t)res, r3, r4, r5, 0u);
+    uint32_t use_va = 0u;
+    if (imp_va >= 0x80000000u) {
+        uint32_t iph = g_pfn_mmp ? g_pfn_mmp((void *)imp_va) : 1u;
+        if (iph && (!g_pfn_mmp || iph < 0x20000000u)) use_va = imp_va;
+    }
+    if (!use_va && r4 > 0u && r4 <= 0xFFFFu) use_va = 0x8E050000u + r4;
+    if (!use_va || r5 < 0x80000000u) {
+        fh1_record_call(0x48563137u, (uint32_t)res, r3, r4, r5, imp_va);
+        if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, imp_va, 0xBAD00002u);
         return (uint32_t)res;
     }
-    const volatile uint8_t *imp = (r4 <= 0xFFFFu)
-        ? (const volatile uint8_t *)(0x8E050000u + r4)
-        : (const volatile uint8_t *)(0x80000000u | r4);
+    const volatile uint8_t *imp = (const volatile uint8_t *)use_va;
     uint16_t cnt = ((uint16_t)imp[0x22] << 8) | imp[0x23];
     const volatile uint32_t *recs = (const volatile uint32_t *)(imp + 0x24);
     const volatile uint32_t *exp_hdr = (const volatile uint32_t *)r5;
