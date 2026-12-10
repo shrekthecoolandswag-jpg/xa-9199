@@ -64,6 +64,11 @@ static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
 static volatile int  g_fh1_launched = 0;
 static volatile uint32_t g_xam_base = 0;
+static volatile uint32_t g_vdswap_cnt = 0;
+static volatile uint32_t g_xmedia_st = 0;
+static volatile uint32_t g_xmedia_mod = 0;
+static volatile uint32_t g_getproc_cnt = 0;
+static struct detour d_vdswap = {0};
 
 static uint32_t g_krnl_eat[1200] = {1};
 static uint32_t g_xam_eat[2500]  = {1};
@@ -556,7 +561,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
         }
     }
     static uint32_t hv18_seen = 0u;
-    if (hv18_seen < 12u || is_xex2 || patched || res != 0) {
+    if (hv18_seen < 48u || is_xex2 || patched || res != 0 || g_fh1_stream >= 2) {
         hv18_seen++;
         uint32_t r4_w0 = ((r4 >= 0x80000000u && r4 < 0xC0000000u && (r4 & 3u) == 0u) ? *(volatile uint32_t *)r4 : 0xBAD00000u);
         fh1_record_call(0x48563138 /* HV18 */, res, r4_w0, r3, r4, r5);
@@ -803,8 +808,20 @@ static void flush_log_to_hdd(void);
 NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    if (tid == 0x4D5309C9u) g_getproc_cnt++;
+    if (!mod || (uint32_t)(uintptr_t)mod == 0x82000000u) {
+        if (tid == 0x4D5309C9u) {
+            fh1_record_call(0x47505243u, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)(uintptr_t)mod, 0xBAD00001u, 0x4D5309C9u);
+        }
+        if (out_addr) *out_addr = (void *)VA_STUB_MISS;
+        return 0;
+    }
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
-    if ((st < 0 || !out_addr || !*out_addr) && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) {
+    if (tid == 0x4D5309C9u && g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
+        fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
+    }
+    if ((st < 0 || !out_addr || !*out_addr) && tid == 0x4D5309C9u) {
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
@@ -1123,24 +1140,26 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
-    /* Populate valid PE header at 0x82000000 for XMediaFacade */
-    *(volatile uint16_t *)0x82000000 = 0x5A4D; /* 'MZ' */
-    *(volatile uint32_t *)0x8200003C = 0x00000080; /* PE header offset */
-    *(volatile uint32_t *)0x82000080 = 0x00004550; /* 'PE  ' */
-    *(volatile uint32_t *)0x82000084 = 0x0150020B; /* Machine (PowerPC) + Magic */
-
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
-    /* Intercept Facade modules (XMediaFacade, SpeechFacade) -> return success with valid game module handle */
-    if (name && (name[0] == 'g' || name[0] == '\\') && 
-        (__builtin_strstr(name, "Facade") != 0 || __builtin_strstr(name, "facade") != 0)) {
-        /* In XexLoadImage (ORD 409), r6 (min_ver parameter slot) is the PHANDLE out_mod! */
-        if (min_ver && min_ver >= 0x10000u && (min_ver & 3u) == 0u) {
-            *(uint32_t *)min_ver = 0x82000000u;
+    int is_facade = (name && (__builtin_strstr(name, "Facade") != 0 || __builtin_strstr(name, "facade") != 0));
+    if (is_facade && g_hv17_addr) {
+        uint32_t sc19_va = g_hv17_addr + 0x20u;
+        if (*(volatile uint32_t *)sc19_va == 0x38000019u) {
+            typedef uint32_t (*fn_sc19_t)(uint32_t);
+            uint32_t r0 = ((fn_sc19_t)sc19_va)(0u);
+            uint32_t r1 = ((fn_sc19_t)sc19_va)(1u);
+            fh1_record_call(0x53433139u /* SC19 */, r0, r1, (uint32_t)(uintptr_t)mod, flags, min_ver);
         }
-        log_xex_event(0x4C455845 /* LEXE */, 0u, 0u, name);
-        return 0;
     }
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
+    if (is_facade) {
+        uint32_t out_h = (min_ver && min_ver >= 0x80000000u && (min_ver & 3u) == 0u) ? *(volatile uint32_t *)min_ver : 0u;
+        g_xmedia_st = (uint32_t)st;
+        if (st >= 0 && out_h && __builtin_strstr(name, "XMedia") != 0) g_xmedia_mod = out_h;
+        log_xex_event(0x46414344u /* FACD */, (uint32_t)st, out_h, name);
+        flush_log_to_hdd();
+        return st;
+    }
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
@@ -1469,6 +1488,28 @@ void Fh1NotifyThreadC(void *param) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp; XexGetProcedureAddress(krnl, 354, &g_pfn_aeskey); XexGetProcedureAddress(krnl, 356, &g_pfn_aescbc);
             void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
+            void *p_vdswap = 0;
+            XexGetProcedureAddress(krnl, 617 /* VdSwap */, &p_vdswap);
+            if (p_vdswap && g_hv18_addr) {
+                volatile uint32_t *pool = (volatile uint32_t *)VA_POOL_BASE;
+                uint32_t cnt_va = (uint32_t)(uintptr_t)&g_vdswap_cnt;
+                uint32_t trp_ptr_va = (uint32_t)(uintptr_t)&d_vdswap.trampoline;
+                pool[40] = 0x3D600000u | (cnt_va >> 16);
+                pool[41] = 0x616B0000u | (cnt_va & 0xFFFFu);
+                pool[42] = 0x818B0000u;
+                pool[43] = 0x398C0001u;
+                pool[44] = 0x918B0000u;
+                pool[45] = 0x3D600000u | (trp_ptr_va >> 16);
+                pool[46] = 0x616B0000u | (trp_ptr_va & 0xFFFFu);
+                pool[47] = 0x816B0000u;
+                pool[48] = 0x7D6903A6u;
+                pool[49] = 0x4E800420u;
+                for (uint32_t off = 0xA0u; off < 0xD0u; off += 32u) {
+                    __asm__ volatile ("dcbst 0, %0\n\tsync\n\ticbi 0, %0" : : "r"((uint8_t *)VA_POOL_BASE + off) : "memory");
+                }
+                __asm__ volatile ("sync\n\tisync" ::: "memory");
+                detour_install(&d_vdswap, "VdSwap", p_vdswap, (const void *)(VA_POOL_BASE + 40u * 4u));
+            }
         }
     }
 
@@ -1484,14 +1525,41 @@ void Fh1NotifyThreadC(void *param) {
     g_dash_ready = 1;
     /* no red ring lock */
 
-    /* Continuously flush any recorded missing ordinal calls to Hdd:\fh1_log.txt every 2 seconds */
+    /* Continuously flush and emit 2-second BEAT telemetry once game launches */
     interval = -5000000LL;
     uint32_t last_cnt = 0;
+    uint32_t ticks = 0;
+    uint32_t beat_idx = 0xFFFFFFFFu;
+    uint32_t beats_logged = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        if (g_fh1_launched && g_fh1_log.count != last_cnt) {
-            last_cnt = g_fh1_log.count;
-            flush_log_to_hdd();
+        if (g_fh1_launched) {
+            ticks++;
+            int need_flush = 0;
+            if ((ticks % 4u) == 0u && ticks <= 120u) {
+                uint32_t secs = ticks >> 1;
+                uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+                if (beats_logged < 5u || beat_idx >= LOG_CAP) {
+                    uint32_t idx = g_fh1_log.count;
+                    if (idx < LOG_CAP) {
+                        beat_idx = idx;
+                        beats_logged++;
+                        fh1_record_call(0x42454154u /* BEAT */, secs, tid, g_vdswap_cnt, g_xmedia_st, g_getproc_cnt);
+                    }
+                } else {
+                    g_fh1_log.entries[beat_idx].ord = secs;
+                    g_fh1_log.entries[beat_idx].lr  = tid;
+                    g_fh1_log.entries[beat_idx].r3  = g_vdswap_cnt;
+                    g_fh1_log.entries[beat_idx].r4  = g_xmedia_st;
+                    g_fh1_log.entries[beat_idx].r5  = g_getproc_cnt;
+                }
+                need_flush = 1;
+            }
+            if (g_fh1_log.count != last_cnt) {
+                last_cnt = g_fh1_log.count;
+                need_flush = 1;
+            }
+            if (need_flush) flush_log_to_hdd();
         }
     }
 
@@ -1512,26 +1580,6 @@ uint32_t fh1_tls_set(uint32_t idx, uint32_t val) {
 uint32_t fh1_tls_get(uint32_t idx) {
     return (idx < 64u) ? g_fh1_tls_vals[idx] : 0u;
 }
-
-
-/* Mock Vtable for XMediaFacade (0x82000000) to allow intro videos to play without hanging */
-static uint32_t fh1_xmedia_vtable[64] = {
-    [0] = 0x48000020u, /* blr (success) */
-    [1] = 0x48000020u,
-    [2] = 0x48000020u,
-    [3] = 0x48000020u,
-    [4] = 0x38600000u, /* li r3, 0; blr */
-    [5] = 0x4E800020u
-};
-
-
-/* Build 296: Full XMediaFacade dispatch stub to handle video playback and surface rendering */
-static uint32_t Fh1XMediaFacadeStubC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
-    fh1_record_call(0x584D4544u, r3, r4, r5, r6, (uint32_t)(uintptr_t)__builtin_return_address(0));
-    return 0; /* STATUS_SUCCESS / S_OK */
-}
-
-/* Populate 64 vtable entries pointing to our success stub */
 
 int DllMainC(void *hinst, u32 reason, void *reserved) {
     (void)hinst; (void)reserved;
