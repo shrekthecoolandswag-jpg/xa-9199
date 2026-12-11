@@ -84,7 +84,7 @@ struct fh1_call_entry {
     uint32_t tid;
 };
 
-#define LOG_CAP 512
+#define LOG_CAP 320
 struct fh1_log_buf {
     uint32_t magic;       /* 0x4648314C = "FH1L" */
     volatile uint32_t count;
@@ -1180,7 +1180,14 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
     if (g_fh1_launched) {
         uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-        uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
+        uint32_t mva = (uint32_t)(uintptr_t)mod;
+        uint32_t mbase = 0u;
+        if (mva >= 0x80000000u) {
+            uint32_t mph = g_pfn_mmp ? g_pfn_mmp(mod) : 1u;
+            if (mph && (!g_pfn_mmp || mph < 0x20000000u)) {
+                mbase = *(volatile uint32_t *)((uint8_t *)mod + 0x18);
+            }
+        }
         if (tid == 0x4D5309C9u) {
             g_getproc_cnt++;
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
@@ -1200,7 +1207,8 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
             }
         }
         if ((st < 0 || !out_addr || !*out_addr) && tid != 0u && tid != 0xFFFE07D1u) {
-            if (tid == 0x4D5309C9u || mbase == 0x80040000u || (g_xam_base && mbase == g_xam_base)) {
+            int is_sys = (mbase == 0x80040000u || (g_xam_base && mbase == g_xam_base));
+            if (tid == 0x4D5309C9u || is_sys) {
                 uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
                 static uint32_t gprc_ord[32] = {0};
                 static uint32_t gprc_lr[32]  = {0};
@@ -1212,13 +1220,16 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
                 }
                 if (!gseen) {
                     if (gn < 32u) { gprc_ord[gn] = ord; gprc_lr[gn] = caller; gprc_cnt = gn + 1u; }
-                    fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, tid);
+                    fh1_record_call(0x47505243u, ord, caller, mbase ? mbase : mva, (uint32_t)st, tid);
+                    flush_log_to_hdd();
                 }
-                if (out_addr) {
-                    uint32_t is_xam = (mbase == 0x80040000u) ? 0u : 1u;
-                    *out_addr = (void *)resolve_fallback_stub(is_xam, ord, 0, 0, 0, 0);
+                if (is_sys) {
+                    if (out_addr) {
+                        uint32_t is_xam = (mbase == 0x80040000u) ? 0u : 1u;
+                        *out_addr = (void *)resolve_fallback_stub(is_xam, ord, 0, 0, 0, 0);
+                    }
+                    return 0;
                 }
-                return 0;
             }
         }
     }
@@ -1566,7 +1577,7 @@ static void hex8(char *dst, uint32_t v)
 static void flush_log_to_hdd(void)
 {
     while (__sync_lock_test_and_set(&g_flush_lock, 1)) {}
-    static char out[40960] = {1};
+    static char out[28672] = {1};
     char *p = out;
     const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
     for (int i = 0; hdr[i]; i++) *p++ = hdr[i];
@@ -1577,7 +1588,7 @@ static void flush_log_to_hdd(void)
 
     uint32_t cur = g_fh1_log.count;
     if (cur > LOG_CAP) cur = LOG_CAP;
-    for (uint32_t i = 0; i < cur && (p - out) < 40800; i++) {
+    for (uint32_t i = 0; i < cur && (p - out) < 28400; i++) {
         const char *row = "E mod=00000000 ord=00000000 lr=00000000 r3=00000000 r4=00000000 r5=00000000\r\n";
         for (int j = 0; row[j]; j++) p[j] = row[j];
         hex8(p + 6,  g_fh1_log.entries[i].mod);
