@@ -259,3 +259,23 @@ Fh1MissCommon:
     MISS_STUB Fh1MissX_2177, 0x0001, 2177
     MISS_STUB Fh1MissX_2179, 0x0001, 2179
     MISS_STUB Fh1MissX_2197, 0x0001, 2197
+
+    .text
+    .globl Fh1DirtyDiscHook
+    .p2align 2
+Fh1DirtyDiscHook:
+    mflr 0
+    stwu 1, -176(1)
+    stw 0, 168(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    mr 6, 0
+    bl Fh1DirtyDiscHookC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    lwz 0, 168(1)
+    mtlr 0
+    addi 1, 1, 176
+    blr

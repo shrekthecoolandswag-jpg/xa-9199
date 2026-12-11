@@ -604,6 +604,13 @@ extern void Fh1MissX_2197(void);
 static uint32_t g_miss_seen_tag[32] = {0};
 static uint32_t g_miss_seen_lr[32]  = {0};
 static uint32_t g_miss_seen_cnt = 0;
+static void flush_log_to_hdd(void);
+extern void Fh1DirtyDiscHook(void);
+uint32_t Fh1DirtyDiscHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t caller_lr) {
+    fh1_record_call(0x44444953u /* DDIS */, caller_lr, r3, r4, r5, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u);
+    if (g_dash_ready) flush_log_to_hdd();
+    return 0u;
+}
 void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
     uint32_t n = g_miss_seen_cnt;
     if (n > 32u) n = 32u;
@@ -616,6 +623,7 @@ void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
         g_miss_seen_cnt = n + 1u;
     }
     fh1_record_call(0x4D495353u /* MISS */, tag, caller_lr, a0, a1, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u);
+    if (g_dash_ready) flush_log_to_hdd();
 }
 static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
     if (!is_xam) {
@@ -1185,6 +1193,7 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
+        if (g_dash_ready) flush_log_to_hdd();
         if (out_addr) {
             if (mbase == 0x80040000u) {
                 if (ord == 799u) { return ((fn_t)d_getproc.trampoline)(mod, 399u, out_addr); }
@@ -1390,14 +1399,19 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
         uint32_t ep_op1 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC4u : 0u;
         fh1_record_call(0x50454550 /* PEEP */, ph0, phep, w_base, ep_op0, ep_op1);
 
-        /* 1. Neutralize 0x82c0adb8 (central dirty-disc halt helper) -> li r3, 0; blr */
+        /* 1. Trap 0x82c0adb8 (central dirty-disc halt helper) -> log+flush DDIS then return 0 */
         uint32_t ph_fb = g_pfn_mmp((void *)0x82C0ADB8u);
         if (ph_fb && ph_fb < 0x20000000u) {
             volatile uint32_t *p_fb = (volatile uint32_t *)(0x80000000u | ph_fb);
-            p_fb[0] = 0x38600000u; /* li r3, 0 */
-            p_fb[1] = 0x4E800020u; /* blr */
+            uint32_t ddh = (uint32_t)(uintptr_t)Fh1DirtyDiscHook;
+            p_fb[0] = 0x3D600000u | (ddh >> 16);
+            p_fb[1] = 0x616B0000u | (ddh & 0xFFFFu);
+            p_fb[2] = 0x7D6903A6u;
+            p_fb[3] = 0x4E800420u;
             flush_icache_word(&p_fb[0]);
             flush_icache_word(&p_fb[1]);
+            flush_icache_word(&p_fb[2]);
+            flush_icache_word(&p_fb[3]);
         }
 
         fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, ph_fb, 0u, 0u, 0u);
