@@ -32,6 +32,7 @@ extern uint32_t Fh1UpdateDialogHook(void *r3, void *r4, void *r5);
 
 typedef uint32_t (*pfnMmPhys)(void *);
 static pfnMmPhys g_pfn_mmp = 0;
+static void patch_fh1_title_code(void);
 
 /* Generated stub pointer tables from fh1_stubs.s */
 extern uint32_t g_krnl_stub_table[1200];
@@ -632,7 +633,6 @@ static void flush_log_to_hdd(void);
 extern void Fh1DirtyDiscHook(void);
 uint32_t Fh1DirtyDiscHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t caller_lr) {
     fh1_record_call(0x44444953u /* DDIS */, caller_lr, r3, r4, r5, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u);
-    if (g_dash_ready) flush_log_to_hdd();
     return 0u;
 }
 void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
@@ -745,7 +745,7 @@ static volatile int g_in_facade = 0;
 static volatile int g_fac_lock = 0;
 static char g_fac_buf[2048] = {0};
 static uint32_t g_fac_len = 0u;
-extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+extern uint32_t xa_kcall9(const void *args, const void *fn);
 static void fac_hex8(char *dst, uint32_t v) {
     const char *h = "0123456789ABCDEF";
     for (int i = 7; i >= 0; i--) { dst[i] = h[v & 0xF]; v >>= 4; }
@@ -864,7 +864,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
             volatile uint32_t *p0 = (volatile uint32_t *)va;
             uint32_t w0 = *p0;
             uint32_t type = w0 >> 24;
-            uint32_t lib  = (w0 >> 16) & 0xFFu;
+            uint32_t lib  = (w0 >> 16) & 0xFFu; (void)lib;
             uint32_t ord  = w0 & 0xFFFFu;
             if (type > 1u) {
                 if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; fb_ph = ph0; fb_w0 = w0; }
@@ -1253,6 +1253,7 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
     if (g_fh1_launched) {
         uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
         if (tid == 0x4D5309C9u) {
+            patch_fh1_title_code();
             g_getproc_cnt++;
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
                 if (ord != g_last_xmgp_ord) {
@@ -1383,7 +1384,7 @@ static void fh1_aes128_cbc_dec_iv(const uint8_t rk[176], uint8_t *buf, uint32_t 
     }
 }
 
-extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+extern uint32_t xa_kcall9(const void *args, const void *fn);
 
 static struct detour d_ep = {0};
 extern void Fh1EntryProbe(void);
@@ -1399,6 +1400,46 @@ void Fh1CrashFlushC(void) {
 
 typedef void (*pfnAesKey)(void *state, const uint8_t *key);
 typedef void (*pfnAesCbc)(const void *state, const uint8_t *in, uint32_t len, uint8_t *out, uint8_t *iv, uint32_t encrypt);
+
+static void patch_fh1_title_code(void) {
+    if (!g_pfn_mmp) return;
+    uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
+    if (!ph0 || ph0 >= 0x20000000u) return;
+    uint32_t w0 = *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph0);
+    if (w0 != 0x4D5A9000u) return; /* Wait until decrypted */
+
+    /* Patch 1: 0x82481324 video facade gate -> unconditional branch to intro video bctrl */
+    uint32_t ph_vg = g_pfn_mmp((void *)0x82481324u);
+    if (ph_vg && ph_vg < 0x20000000u) {
+        volatile uint32_t *p_vg = (volatile uint32_t *)(uintptr_t)(0x80000000u | ph_vg);
+        uint32_t cur = *p_vg;
+        if (cur != 0x4800000Cu) {
+            *p_vg = 0x4800000Cu; /* b 0x82481330 */
+            flush_icache_word(p_vg);
+            flush_icache_word((volatile uint32_t *)(uintptr_t)0x82481324u);
+            fh1_record_call(0x56475041u /* VGPA */, 0x82481324u, cur, 0x4800000Cu, ph_vg, 0u);
+        }
+    }
+
+    /* Patch 2: 0x82C0ADB8 central dirty-disc / fatal abort helper -> Fh1DirtyDiscHook */
+    uint32_t ph_fb = g_pfn_mmp((void *)0x82C0ADB8u);
+    if (ph_fb && ph_fb < 0x20000000u) {
+        volatile uint32_t *p_fb = (volatile uint32_t *)(uintptr_t)(0x80000000u | ph_fb);
+        uint32_t ddh = (uint32_t)(uintptr_t)Fh1DirtyDiscHook;
+        if (p_fb[0] != (0x3D600000u | (ddh >> 16))) {
+            p_fb[0] = 0x3D600000u | (ddh >> 16);
+            p_fb[1] = 0x616B0000u | (ddh & 0xFFFFu);
+            p_fb[2] = 0x7D6903A6u;
+            p_fb[3] = 0x4E800420u;
+            flush_icache_word(&p_fb[0]);
+            flush_icache_word(&p_fb[1]);
+            flush_icache_word(&p_fb[2]);
+            flush_icache_word(&p_fb[3]);
+            flush_icache_word((volatile uint32_t *)(uintptr_t)0x82C0ADB8u);
+            fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, ph_fb, ddh, 0u, 0u);
+        }
+    }
+}
 
 static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
     static int done = 0;
@@ -1446,6 +1487,7 @@ static void fh1_decrypt_pal_image_direct(uint32_t start_routine) {
         after_w = *(volatile uint32_t *)0x82000000u;
         ep_w = *(volatile uint32_t *)0x82A6FBC0u;
     }
+    patch_fh1_title_code();
     fh1_record_call(0x44454352u, ph0, before_w, after_w, ep_w, start_routine);
     flush_log_to_hdd();
 }
@@ -1458,31 +1500,8 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
     g_fh1_stream = 0;
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
-    if (tid == 0x4D5309C9u && g_pfn_mmp) {
-        uint32_t ph0 = g_pfn_mmp((void *)0x82000000u);
-        uint32_t phep = g_pfn_mmp((void *)0x82A6FBC0u);
-        uint32_t w_base = (ph0 && ph0 < 0x20000000u) ? *(volatile uint32_t *)0x82000000u : 0u;
-        uint32_t ep_op0 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC0u : 0u;
-        uint32_t ep_op1 = (phep && phep < 0x20000000u) ? *(volatile uint32_t *)0x82A6FBC4u : 0u;
-        fh1_record_call(0x50454550 /* PEEP */, ph0, phep, w_base, ep_op0, ep_op1);
-
-        /* 1. Trap 0x82c0adb8 (central dirty-disc halt helper) -> log+flush DDIS then return 0 */
-        uint32_t ph_fb = g_pfn_mmp((void *)0x82C0ADB8u);
-        if (ph_fb && ph_fb < 0x20000000u) {
-            volatile uint32_t *p_fb = (volatile uint32_t *)(0x80000000u | ph_fb);
-            uint32_t ddh = (uint32_t)(uintptr_t)Fh1DirtyDiscHook;
-            p_fb[0] = 0x3D600000u | (ddh >> 16);
-            p_fb[1] = 0x616B0000u | (ddh & 0xFFFFu);
-            p_fb[2] = 0x7D6903A6u;
-            p_fb[3] = 0x4E800420u;
-            flush_icache_word(&p_fb[0]);
-            flush_icache_word(&p_fb[1]);
-            flush_icache_word(&p_fb[2]);
-            flush_icache_word(&p_fb[3]);
-        }
-
-        fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, ph_fb, 0u, 0u, 0u);
-        flush_log_to_hdd();
+    if ((tid == 0x4D5309C9u || g_fh1_launched) && g_pfn_mmp) {
+        patch_fh1_title_code();
     }
     return ((fn_t)d_startexec.trampoline)(mod);
 }
@@ -1611,7 +1630,7 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     return st;
 }
 
-extern uint32_t xa_kcall9(void *fn, const uint32_t *args);
+extern uint32_t xa_kcall9(const void *args, const void *fn);
 
 static void hex8(char *dst, uint32_t v)
 {
@@ -1687,6 +1706,7 @@ void Fh1SysFlushThreadC(void *param) {
     for (;;) {
         KeDelayExecutionThread(0, 0, &wait);
         if (g_fh1_launched) {
+            patch_fh1_title_code();
             static int ram_checked = 0;
             if (!ram_checked) {
                 ram_checked = 1;
@@ -1831,7 +1851,7 @@ void Fh1NotifyThreadC(void *param) {
         XexGetProcedureAddress(krnl, ORD_XexGetProcedureAddress, &p_getproc);
         if (p_getproc) {
             uint32_t *insns = (uint32_t *)p_getproc;
-            void *inner_target = 0;
+            void *inner_target = 0; (void)inner_target;
             for (int k = 0; k < 10; k++) {
                 uint32_t w = insns[k];
                 if ((w >> 26) == 18 && (w & 1)) {
@@ -1843,7 +1863,7 @@ void Fh1NotifyThreadC(void *param) {
             }
             /* insns[14] (0x80078040) is bl 0x80076650 (XexpGetProcedureAddress(ordinal, module, out_addr)) */
             uint32_t w14 = insns[14];
-            void *xexp_getproc = (void *)0x80076650;
+            void *xexp_getproc = (void *)0x80076650; (void)xexp_getproc;
             if ((w14 >> 26) == 18 && (w14 & 1)) {
                 int32_t li = (int32_t)(w14 & 0x03FFFFFCu);
                 if (li & 0x02000000) li -= 0x04000000;
