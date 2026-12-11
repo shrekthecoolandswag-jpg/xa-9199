@@ -84,7 +84,7 @@ struct fh1_call_entry {
     uint32_t tid;
 };
 
-#define LOG_CAP 320
+#define LOG_CAP 200
 struct fh1_log_buf {
     uint32_t magic;       /* 0x4648314C = "FH1L" */
     volatile uint32_t count;
@@ -605,16 +605,16 @@ extern void Fh1MissX_2176(void);
 extern void Fh1MissX_2177(void);
 extern void Fh1MissX_2179(void);
 extern void Fh1MissX_2197(void);
-static uint32_t g_miss_seen_tag[64] = {0};
-static uint32_t g_miss_seen_lr[64]  = {0};
+static uint32_t g_miss_seen_tag[32] = {0};
+static uint32_t g_miss_seen_lr[32]  = {0};
 static uint32_t g_miss_seen_cnt = 0;
 void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
     uint32_t n = g_miss_seen_cnt;
-    if (n > 64u) n = 64u;
+    if (n > 32u) n = 32u;
     for (uint32_t i = 0; i < n; i++) {
         if (g_miss_seen_tag[i] == tag && g_miss_seen_lr[i] == caller_lr) return;
     }
-    if (n < 64u) {
+    if (n < 32u) {
         g_miss_seen_tag[n] = tag;
         g_miss_seen_lr[n] = caller_lr;
         g_miss_seen_cnt = n + 1u;
@@ -1190,6 +1190,20 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
         }
         if (tid == 0x4D5309C9u) {
             g_getproc_cnt++;
+            {
+                static uint32_t gp_ord[24] = {0};
+                static uint32_t gp_mb[24]  = {0};
+                static uint32_t gp_cnt = 0u;
+                int ok_seen = 0;
+                uint32_t kn = (gp_cnt > 24u) ? 24u : gp_cnt;
+                for (uint32_t i = 0; i < kn; i++) {
+                    if (gp_ord[i] == ord && gp_mb[i] == mbase) { ok_seen = 1; break; }
+                }
+                if (!ok_seen && kn < 24u) {
+                    gp_ord[kn] = ord; gp_mb[kn] = mbase; gp_cnt = kn + 1u;
+                    fh1_record_call(0x47504F4Bu /* GPOK */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), mbase, (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u);
+                }
+            }
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
                 uint32_t fn_va = (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u;
                 static uint32_t xmgp_ord[32] = {0};
@@ -1206,7 +1220,7 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
                 }
             }
         }
-        if ((st < 0 || !out_addr || !*out_addr) && tid != 0u && tid != 0xFFFE07D1u) {
+        if ((st < 0 || !out_addr || !*out_addr) && tid != 0u && tid != 0xFFFE07D1u && tid != 0xC0DE9999u && (tid >> 16) != 0xFFFFu) {
             int is_sys = (mbase == 0x80040000u || (g_xam_base && mbase == g_xam_base));
             if (tid == 0x4D5309C9u || is_sys) {
                 uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
@@ -1577,7 +1591,7 @@ static void hex8(char *dst, uint32_t v)
 static void flush_log_to_hdd(void)
 {
     while (__sync_lock_test_and_set(&g_flush_lock, 1)) {}
-    static char out[28672] = {1};
+    static char out[16384] = {1};
     char *p = out;
     const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
     for (int i = 0; hdr[i]; i++) *p++ = hdr[i];
@@ -1588,7 +1602,7 @@ static void flush_log_to_hdd(void)
 
     uint32_t cur = g_fh1_log.count;
     if (cur > LOG_CAP) cur = LOG_CAP;
-    for (uint32_t i = 0; i < cur && (p - out) < 28400; i++) {
+    for (uint32_t i = 0; i < cur && (p - out) < 16000; i++) {
         const char *row = "E mod=00000000 ord=00000000 lr=00000000 r3=00000000 r4=00000000 r5=00000000\r\n";
         for (int j = 0; row[j]; j++) p[j] = row[j];
         hex8(p + 6,  g_fh1_log.entries[i].mod);
