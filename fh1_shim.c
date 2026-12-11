@@ -84,7 +84,7 @@ struct fh1_call_entry {
     uint32_t tid;
 };
 
-#define LOG_CAP 200
+#define LOG_CAP 256
 struct fh1_log_buf {
     uint32_t magic;       /* 0x4648314C = "FH1L" */
     volatile uint32_t count;
@@ -399,22 +399,18 @@ static inline void flush_icache_word(volatile uint32_t *addr) {
 /* Called from fh1_stub_common whenever ANY missing post-9199 ordinal is invoked */
 void fh1_record_call(uint32_t mod, uint32_t ord, uint32_t lr, uint32_t r3, uint32_t r4, uint32_t r5) {
     uint32_t idx = g_fh1_log.count;
-    int over = 0;
-    if (idx >= LOG_CAP) {
-        if (mod != 0x42554743u) return;
-        idx = LOG_CAP - 1u;
-        over = 1;
+    if (idx < LOG_CAP) {
+        g_fh1_log.entries[idx].seq = idx + 1;
+        g_fh1_log.entries[idx].mod = mod;
+        g_fh1_log.entries[idx].ord = ord;
+        g_fh1_log.entries[idx].lr  = lr;
+        g_fh1_log.entries[idx].r3  = r3;
+        g_fh1_log.entries[idx].r4  = r4;
+        g_fh1_log.entries[idx].r5  = r5;
+        g_fh1_log.entries[idx].tid = 0;
+        __asm__ volatile ("lwsync" ::: "memory");
+        g_fh1_log.count = idx + 1;
     }
-    g_fh1_log.entries[idx].seq = idx + 1;
-    g_fh1_log.entries[idx].mod = mod;
-    g_fh1_log.entries[idx].ord = ord;
-    g_fh1_log.entries[idx].lr  = lr;
-    g_fh1_log.entries[idx].r3  = r3;
-    g_fh1_log.entries[idx].r4  = r4;
-    g_fh1_log.entries[idx].r5  = r5;
-    g_fh1_log.entries[idx].tid = 0;
-    __asm__ volatile ("lwsync" ::: "memory");
-    if (!over) g_fh1_log.count = idx + 1;
 }
 
 uint32_t Fh1SysUpdateHookC(void *r3, void *r4, void *r5) {
@@ -1180,70 +1176,28 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
     if (g_fh1_launched) {
         uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-        uint32_t mva = (uint32_t)(uintptr_t)mod;
-        uint32_t mbase = 0u;
-        if (mva >= 0x80000000u) {
-            uint32_t mph = g_pfn_mmp ? g_pfn_mmp(mod) : 1u;
-            if (mph && (!g_pfn_mmp || mph < 0x20000000u)) {
-                mbase = *(volatile uint32_t *)((uint8_t *)mod + 0x18);
-            }
-        }
         if (tid == 0x4D5309C9u) {
             g_getproc_cnt++;
-            {
-                static uint32_t gp_ord[24] = {0};
-                static uint32_t gp_mb[24]  = {0};
-                static uint32_t gp_cnt = 0u;
-                int ok_seen = 0;
-                uint32_t kn = (gp_cnt > 24u) ? 24u : gp_cnt;
-                for (uint32_t i = 0; i < kn; i++) {
-                    if (gp_ord[i] == ord && gp_mb[i] == mbase) { ok_seen = 1; break; }
-                }
-                if (!ok_seen && kn < 24u) {
-                    gp_ord[kn] = ord; gp_mb[kn] = mbase; gp_cnt = kn + 1u;
-                    fh1_record_call(0x47504F4Bu /* GPOK */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), mbase, (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u);
-                }
-            }
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
-                uint32_t fn_va = (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u;
-                static uint32_t xmgp_ord[32] = {0};
-                static uint32_t xmgp_va[32]  = {0};
-                static uint32_t xmgp_cnt = 0u;
-                int seen = 0;
-                uint32_t n = (xmgp_cnt > 32u) ? 32u : xmgp_cnt;
-                for (uint32_t i = 0; i < n; i++) {
-                    if (xmgp_ord[i] == ord && xmgp_va[i] == fn_va) { seen = 1; break; }
-                }
-                if (!seen) {
-                    if (n < 32u) { xmgp_ord[n] = ord; xmgp_va[n] = fn_va; xmgp_cnt = n + 1u; }
-                    fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, fn_va, g_xmedia_mod);
-                }
+                fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
+            }
+            if (st < 0 || !out_addr || !*out_addr) {
+        uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
+        uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
+        fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
+        if (out_addr) {
+            if (mbase == 0x80040000u) {
+                if (ord == 799u) { return ((fn_t)d_getproc.trampoline)(mod, 399u, out_addr); }
+                if (ord == 803u) { return ((fn_t)d_getproc.trampoline)(mod, 400u, out_addr); }
+                if (ord == 804u) { return ((fn_t)d_getproc.trampoline)(mod, 401u, out_addr); }
+                if (ord == 845u) { *out_addr = (void *)VA_STUB_ONE; return 0; }
+                *out_addr = (void *)VA_STUB_MISS;
+            } else {
+                if (ord == 2181u) *out_addr = (void *)VA_XAM_2181;
+                else *out_addr = (void *)VA_STUB_MISS;
             }
         }
-        if ((st < 0 || !out_addr || !*out_addr) && tid != 0u && tid != 0xFFFE07D1u && tid != 0xC0DE9999u && (tid >> 16) != 0xFFFFu) {
-            int is_sys = (mbase == 0x80040000u || (g_xam_base && mbase == g_xam_base));
-            if (tid == 0x4D5309C9u || is_sys) {
-                uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
-                static uint32_t gprc_ord[32] = {0};
-                static uint32_t gprc_lr[32]  = {0};
-                static uint32_t gprc_cnt = 0u;
-                int gseen = 0;
-                uint32_t gn = (gprc_cnt > 32u) ? 32u : gprc_cnt;
-                for (uint32_t i = 0; i < gn; i++) {
-                    if (gprc_ord[i] == ord && gprc_lr[i] == caller) { gseen = 1; break; }
-                }
-                if (!gseen) {
-                    if (gn < 32u) { gprc_ord[gn] = ord; gprc_lr[gn] = caller; gprc_cnt = gn + 1u; }
-                    fh1_record_call(0x47505243u, ord, caller, mbase ? mbase : mva, (uint32_t)st, tid);
-                    flush_log_to_hdd();
-                }
-                if (is_sys) {
-                    if (out_addr) {
-                        uint32_t is_xam = (mbase == 0x80040000u) ? 0u : 1u;
-                        *out_addr = (void *)resolve_fallback_stub(is_xam, ord, 0, 0, 0, 0);
-                    }
-                    return 0;
-                }
+        return 0;
             }
         }
     }
@@ -1591,7 +1545,7 @@ static void hex8(char *dst, uint32_t v)
 static void flush_log_to_hdd(void)
 {
     while (__sync_lock_test_and_set(&g_flush_lock, 1)) {}
-    static char out[16384] = {1};
+    static char out[16384];
     char *p = out;
     const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
     for (int i = 0; hdr[i]; i++) *p++ = hdr[i];
