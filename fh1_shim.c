@@ -498,6 +498,16 @@ volatile uint32_t g_hv17_cnt = 0;
 static uint32_t g_xam_2181_va = VA_XAM_2181;
 static uint32_t g_krnl_xex_exp[11 + 900] = {1};
 static uint32_t g_xam_xex_exp[11 + 3000] = {1};
+static volatile uint32_t g_krnl_exp_hdr = 0;
+static volatile uint32_t g_xam_exp_hdr = 0;
+
+static uint32_t get_xex_sec_exports(uint32_t mod_ptr) {
+    if (mod_ptr < 0x10000u) return 0u;
+    uint32_t hdr_ptr = *(volatile uint32_t *)(mod_ptr + 0x58u);
+    uint32_t sec_info = (hdr_ptr >= 0x10000u) ? *(volatile uint32_t *)(hdr_ptr + 0x10u) : 0u;
+    uint32_t exp_va = (sec_info >= 0x10000u) ? *(volatile uint32_t *)(sec_info + 0x160u) : 0u;
+    return (exp_va >= 0x80000000u) ? exp_va : 0u;
+}
 
 static volatile uint32_t *va_to_kptr(uint32_t va) {
     return (volatile uint32_t *)va;
@@ -573,6 +583,10 @@ extern void Fh1MissK_848(void);
 extern void Fh1MissK_849(void);
 extern void Fh1MissK_851(void);
 extern void Fh1MissK_853(void);
+extern void Fh1MissK_800(void);
+extern void Fh1MissK_801(void);
+extern void Fh1MissK_802(void);
+extern void Fh1MissK_844(void);
 extern void Fh1MissK_855(void);
 extern void Fh1MissX_685(void);
 extern void Fh1MissX_854(void);
@@ -600,7 +614,16 @@ extern void Fh1MissX_2163(void);
 extern void Fh1MissX_2176(void);
 extern void Fh1MissX_2177(void);
 extern void Fh1MissX_2179(void);
+extern void Fh1MissX_425(void);
+extern void Fh1MissX_732(void);
+extern void Fh1MissX_971(void);
+extern void Fh1MissX_972(void);
+extern void Fh1MissX_973(void);
+extern void Fh1MissX_977(void);
+extern void Fh1MissX_1166(void);
+extern void Fh1MissX_1168(void);
 extern void Fh1MissX_2197(void);
+extern void Fh1MissX_2269(void);
 static uint32_t g_miss_seen_tag[32] = {0};
 static uint32_t g_miss_seen_lr[32]  = {0};
 static uint32_t g_miss_seen_cnt = 0;
@@ -636,6 +659,10 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
         case 849u: return (uint32_t)(uintptr_t)Fh1MissK_849;
         case 851u: return (uint32_t)(uintptr_t)Fh1MissK_851;
         case 853u: return (uint32_t)(uintptr_t)Fh1MissK_853;
+        case 800u: return (uint32_t)(uintptr_t)Fh1MissK_800;
+        case 801u: return (uint32_t)(uintptr_t)Fh1MissK_801;
+        case 802u: return (uint32_t)(uintptr_t)Fh1MissK_802;
+        case 844u: return (uint32_t)(uintptr_t)Fh1MissK_844;
         case 855u: return (uint32_t)(uintptr_t)Fh1MissK_855;
         default: return 0u;
         }
@@ -667,14 +694,24 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
         case 2176u: return (uint32_t)(uintptr_t)Fh1MissX_2176;
         case 2177u: return (uint32_t)(uintptr_t)Fh1MissX_2177;
         case 2179u: return (uint32_t)(uintptr_t)Fh1MissX_2179;
+        case 425u: return (uint32_t)(uintptr_t)Fh1MissX_425;
+        case 732u: return (uint32_t)(uintptr_t)Fh1MissX_732;
+        case 971u: return (uint32_t)(uintptr_t)Fh1MissX_971;
+        case 972u: return (uint32_t)(uintptr_t)Fh1MissX_972;
+        case 973u: return (uint32_t)(uintptr_t)Fh1MissX_973;
+        case 977u: return (uint32_t)(uintptr_t)Fh1MissX_977;
+        case 1166u: return (uint32_t)(uintptr_t)Fh1MissX_1166;
+        case 1168u: return (uint32_t)(uintptr_t)Fh1MissX_1168;
         case 2197u: return (uint32_t)(uintptr_t)Fh1MissX_2197;
+        case 2269u: return (uint32_t)(uintptr_t)Fh1MissX_2269;
         default: return 0u;
         }
     }
 }
 
 static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const volatile uint32_t *exp_tbl, uint32_t exp_base, uint32_t exp_cnt, uint32_t dep_base) {
-    if (exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt) {
+    if (lib_idx == 0u && ord == 204u) return VA_STUB_W204;
+    if (dep_base >= 0x80000000u && exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt) {
         uint32_t rva = exp_tbl[ord - 1u];
         if (rva && (dep_base + rva) != VA_STUB_MISS) return dep_base + rva;
     }
@@ -744,6 +781,27 @@ static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uin
     __sync_lock_release(&g_fac_lock);
 }
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
+    uint32_t pre_lib = 0xFFFFFFFFu;
+    {
+        uint32_t pre_va = 0u;
+        if (r4 > 0u && r4 <= 0xFFFFu) pre_va = 0x8E050000u + r4;
+        else if (imp_va >= 0x00010000u) {
+            uint32_t iph = g_pfn_mmp ? g_pfn_mmp((void *)imp_va) : 1u;
+            if (iph && (!g_pfn_mmp || iph < 0x20000000u)) pre_va = imp_va;
+        }
+        if (pre_va) {
+            const volatile uint8_t *pimp = (const volatile uint8_t *)pre_va;
+            uint16_t pcnt = ((uint16_t)pimp[0x22] << 8) | pimp[0x23];
+            const volatile uint32_t *precs = (const volatile uint32_t *)(pimp + 0x24);
+            if (pcnt > 0u && pcnt < 4096u && precs[0] >= 0x80000000u) {
+                uint32_t r0ph = g_pfn_mmp ? g_pfn_mmp((void *)precs[0]) : 1u;
+                if (r0ph && (!g_pfn_mmp || r0ph < 0x20000000u)) {
+                    uint32_t fw = *va_to_kptr(precs[0]);
+                    if ((fw >> 24) <= 1u) pre_lib = (fw >> 16) & 0xFFu;
+                }
+            }
+        }
+    }
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
         if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, imp_va, 1u);
@@ -769,14 +827,22 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
     uint32_t exp_base = exp_hdr[0x28u / 4u];
     const volatile uint32_t *exp_tbl = &exp_hdr[11];
 
-    uint32_t hdr_base = exp_hdr[0x20u / 4u] << 16;
-    uint32_t dep_base = (hdr_base >= 0x80000000u) ? hdr_base : 0x80040000u;
-    if (hdr_base < 0x80000000u && cnt > 0u && cnt < 4096u && recs[0] >= 0x80000000u) {
-        uint32_t r0ph = g_pfn_mmp ? g_pfn_mmp((void *)recs[0]) : 1u;
-        if (r0ph && (!g_pfn_mmp || r0ph < 0x20000000u)) {
-            uint32_t fw = *va_to_kptr(recs[0]);
-            if (((fw >> 16) & 0xFFu) == 1u && g_xam_base) dep_base = g_xam_base;
-        }
+    uint32_t raw_base = exp_hdr[0x20u / 4u];
+    uint32_t hdr_base = (raw_base >= 0x80000000u) ? raw_base
+                      : ((raw_base >= 0x8000u && raw_base <= 0xFFFFu) ? (raw_base << 16) : 0u);
+    uint32_t dep_base = 0u;
+    uint32_t is_xam = 0u;
+    if (g_krnl_exp_hdr && r5 == g_krnl_exp_hdr) {
+        dep_base = 0x80040000u; is_xam = 0u;
+    } else if (g_xam_exp_hdr && r5 == g_xam_exp_hdr) {
+        dep_base = g_xam_base ? g_xam_base : hdr_base; is_xam = 1u;
+    } else if (hdr_base >= 0x80000000u) {
+        dep_base = hdr_base;
+        is_xam = (g_xam_base && hdr_base == g_xam_base) ? 1u : (hdr_base == 0x80040000u ? 0u : 2u);
+    } else if (pre_lib == 1u && g_xam_base) {
+        dep_base = g_xam_base; is_xam = 1u;
+    } else {
+        dep_base = 0x80040000u; is_xam = 0u;
     }
     uint32_t patched = 0u, bad = 0u;
     uint32_t fb_i = 0xFFFFFFFFu, fb_va = 0u, fb_ph = 0u, fb_w0 = 0u;
@@ -803,9 +869,10 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
                 if (fb_i == 0xFFFFFFFFu) { fb_i = i; fb_va = va; fb_ph = ph0; fb_w0 = w0; }
                 bad++; continue;
             }
-            uint32_t lbase = dep_base;
-            uint32_t is_krnl_zero = (lbase == 0x80040000u) ? 0u : 1u;
-            uint32_t target = resolve_fallback_stub(is_krnl_zero, ord, exp_tbl, exp_base, exp_cnt, lbase);
+            uint32_t target = (is_xam <= 1u)
+                ? resolve_fallback_stub(is_xam, ord, exp_tbl, exp_base, exp_cnt, dep_base)
+                : ((dep_base >= 0x80000000u && exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt && exp_tbl[ord - 1u])
+                    ? (dep_base + exp_tbl[ord - 1u]) : VA_STUB_MISS);
             if (type == 0u) {
                 *p0 = target;
                 flush_icache_word(p0);
@@ -1196,14 +1263,11 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
         if (g_dash_ready) flush_log_to_hdd();
         if (out_addr) {
             if (mbase == 0x80040000u) {
-                if (ord == 799u) { return ((fn_t)d_getproc.trampoline)(mod, 399u, out_addr); }
-                if (ord == 803u) { return ((fn_t)d_getproc.trampoline)(mod, 400u, out_addr); }
-                if (ord == 804u) { return ((fn_t)d_getproc.trampoline)(mod, 401u, out_addr); }
-                if (ord == 845u) { *out_addr = (void *)VA_STUB_ONE; return 0; }
-                *out_addr = (void *)VA_STUB_MISS;
+                *out_addr = (void *)resolve_fallback_stub(0u, ord, NULL, 1u, 0u, 0x80040000u);
+            } else if (g_xam_base && mbase == g_xam_base) {
+                *out_addr = (void *)resolve_fallback_stub(1u, ord, NULL, 1u, 0u, g_xam_base);
             } else {
-                if (ord == 2181u) *out_addr = (void *)VA_XAM_2181;
-                else *out_addr = (void *)VA_STUB_MISS;
+                *out_addr = (void *)VA_STUB_MISS;
             }
         }
         return 0;
@@ -1653,6 +1717,8 @@ void Fh1NotifyThreadC(void *param) {
 
     XexGetModuleHandle("xboxkrnl.exe", &krnl);
     XexGetModuleHandle("xam.xex", &xam);
+    if (krnl) g_krnl_exp_hdr = get_xex_sec_exports((uint32_t)(uintptr_t)krnl);
+    if (xam)  g_xam_exp_hdr  = get_xex_sec_exports((uint32_t)(uintptr_t)xam);
 
     if (krnl) {
         XexGetProcedureAddress(krnl, ORD_HalSendSMCMessage, &p_smc);
