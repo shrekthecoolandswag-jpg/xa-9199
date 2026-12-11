@@ -646,7 +646,6 @@ void Fh1MissLogC(uint32_t tag, uint32_t caller_lr, uint32_t a0, uint32_t a1) {
         g_miss_seen_cnt = n + 1u;
     }
     fh1_record_call(0x4D495353u /* MISS */, tag, caller_lr, a0, a1, fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u);
-    if (g_dash_ready) flush_log_to_hdd();
 }
 static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
     if (!is_xam) {
@@ -678,7 +677,7 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
         case 1155u: return (uint32_t)(uintptr_t)Fh1MissX_1155;
         case 1156u: return (uint32_t)(uintptr_t)Fh1MissX_1156;
         case 1157u: return (uint32_t)(uintptr_t)Fh1MissX_1157;
-        case 1175u: return (uint32_t)(uintptr_t)Fh1MissX_1175;
+        case 1175u: return VA_STUB_ONE; /* XamVoiceIsActiveProcess -> TRUE */
         case 1189u: return (uint32_t)(uintptr_t)Fh1MissX_1189;
         case 1670u: return (uint32_t)(uintptr_t)Fh1MissX_1670;
         case 2017u: return (uint32_t)(uintptr_t)Fh1MissX_2017;
@@ -736,6 +735,7 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
         return m ? m : VA_STUB_MISS;
     }
     if (ord == 2181u) return VA_XAM_2181;
+    if (ord == 1175u) return VA_STUB_ONE; /* XamVoiceIsActiveProcess */
     uint32_t m = lookup_miss_stub(1u, ord);
     return m ? m : VA_STUB_MISS;
 }
