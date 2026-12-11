@@ -782,6 +782,27 @@ static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uin
     __sync_lock_release(&g_fac_lock);
 }
 uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
+    uint32_t pre_lib = 0xFFFFFFFFu;
+    {
+        uint32_t pre_va = 0u;
+        if (r4 > 0u && r4 <= 0xFFFFu) pre_va = 0x8E050000u + r4;
+        else if (imp_va >= 0x00010000u) {
+            uint32_t iph = g_pfn_mmp ? g_pfn_mmp((void *)imp_va) : 1u;
+            if (iph && (!g_pfn_mmp || iph < 0x20000000u)) pre_va = imp_va;
+        }
+        if (pre_va) {
+            const volatile uint8_t *pimp = (const volatile uint8_t *)pre_va;
+            uint16_t pcnt = ((uint16_t)pimp[0x22] << 8) | pimp[0x23];
+            const volatile uint32_t *precs = (const volatile uint32_t *)(pimp + 0x24);
+            if (pcnt > 0u && pcnt < 4096u && precs[0] >= 0x80000000u) {
+                uint32_t r0ph = g_pfn_mmp ? g_pfn_mmp((void *)precs[0]) : 1u;
+                if (r0ph && (!g_pfn_mmp || r0ph < 0x20000000u)) {
+                    uint32_t fw = *va_to_kptr(precs[0]);
+                    if ((fw >> 24) <= 1u) pre_lib = (fw >> 16) & 0xFFu;
+                }
+            }
+        }
+    }
     int32_t res = (int32_t)call_hv_resolve_17(r3, r4, r5, 0u);
     if (res >= 0) {
         if (g_in_facade) fac_trace_line(0x48563137u, (uint32_t)res, r4, r5, imp_va, 1u);
@@ -789,9 +810,7 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
     }
     uint32_t use_va = 0u;
     if (r4 > 0u && r4 <= 0xFFFFu) {
-        uint32_t cand = 0x8E050000u + r4;
-        uint32_t cph = g_pfn_mmp ? g_pfn_mmp((void *)cand) : 1u;
-        if (cph && (!g_pfn_mmp || cph < 0x20000000u)) use_va = cand;
+        use_va = 0x8E050000u + r4;
     } else if (imp_va >= 0x00010000u) {
         uint32_t iph = g_pfn_mmp ? g_pfn_mmp((void *)imp_va) : 1u;
         if (iph && (!g_pfn_mmp || iph < 0x20000000u)) use_va = imp_va;
@@ -821,6 +840,8 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
     } else if (hdr_base >= 0x80000000u) {
         dep_base = hdr_base;
         is_xam = (g_xam_base && hdr_base == g_xam_base) ? 1u : (hdr_base == 0x80040000u ? 0u : 2u);
+    } else if (pre_lib == 1u && g_xam_base) {
+        dep_base = g_xam_base; is_xam = 1u;
     } else {
         dep_base = 0x80040000u; is_xam = 0u;
     }
@@ -1239,12 +1260,10 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
                     fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
                 }
             }
-            }
             if (st < 0 || !out_addr || !*out_addr) {
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
         fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
-        if (g_dash_ready) flush_log_to_hdd();
         if (out_addr) {
             if (mbase == 0x80040000u) {
                 *out_addr = (void *)resolve_fallback_stub(0u, ord, NULL, 1u, 0u, 0x80040000u);
