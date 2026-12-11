@@ -68,6 +68,7 @@ static volatile int g_flush_lock = 0;
 static volatile uint32_t g_xmedia_st = 0;
 static volatile uint32_t g_xmedia_mod = 0;
 static volatile uint32_t g_getproc_cnt = 0;
+static volatile uint32_t g_last_xmgp_ord = 0xFFFFFFFFu;
 
 static uint32_t g_krnl_eat[1200] = {1};
 static uint32_t g_xam_eat[2500]  = {1};
@@ -84,7 +85,7 @@ struct fh1_call_entry {
     uint32_t tid;
 };
 
-#define LOG_CAP 512
+#define LOG_CAP 256
 struct fh1_log_buf {
     uint32_t magic;       /* 0x4648314C = "FH1L" */
     volatile uint32_t count;
@@ -1233,11 +1234,11 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
         if (tid == 0x4D5309C9u) {
             g_getproc_cnt++;
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
-                static uint32_t last_xmgp_ord = 0xFFFFFFFFu;
-                if (ord != last_xmgp_ord) {
-                    last_xmgp_ord = ord;
+                if (ord != g_last_xmgp_ord) {
+                    g_last_xmgp_ord = ord;
                     fh1_record_call(0x584D4750u /* XMGP */, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)st, (out_addr && *out_addr) ? (uint32_t)(uintptr_t)*out_addr : 0u, g_xmedia_mod);
                 }
+            }
             }
             if (st < 0 || !out_addr || !*out_addr) {
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
