@@ -1616,6 +1616,9 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
         flush_log_to_hdd();
         return st;
     }
+    if (st == (NTSTATUS)0xC000012Bu) {
+        st = 0; /* Force success for C000012B secondary module loads */
+    }
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
     { static uint32_t lexe_fl = 0u; if (g_dash_ready && lexe_fl < 4u) { lexe_fl++; flush_log_to_hdd(); } }
     if (g_fh1_launched) {
