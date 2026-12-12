@@ -1863,20 +1863,6 @@ void Fh1SysFlushThreadC(void *param) {
     for (;;) {
         KeDelayExecutionThread(0, 0, &wait);
         if (g_fh1_launched) {
-            static int exec_logged = 0;
-            if (!exec_logged && krnl) {
-                exec_logged = 1;
-                void *p_exmod = 0;
-                XexGetProcedureAddress(krnl, 403, &p_exmod);
-                uint32_t mod_ptr = (p_exmod && kptr_readable((uint32_t)(uintptr_t)p_exmod)) ? *(volatile uint32_t *)(uintptr_t)p_exmod : 0u;
-                if (mod_ptr && kptr_readable(mod_ptr + 0x20u)) {
-                    uint32_t ib = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x18u);
-                    uint32_t ep = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x1Cu);
-                    uint32_t sz = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x20u);
-                    uint32_t ep_w = kptr_readable(ep) ? *(volatile uint32_t *)(uintptr_t)ep : 0u;
-                    fh1_record_call(0x45584543u /* EXEC */, mod_ptr, ib, sz, ep, ep_w);
-                }
-            }
             patch_fh1_title_code();
             static int ram_checked = 0;
             if (!ram_checked) {
@@ -2176,6 +2162,20 @@ void Fh1NotifyThreadC(void *param) {
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
         if (g_fh1_launched) {
+            static int exec_logged = 0;
+            if (!exec_logged && krnl) {
+                exec_logged = 1;
+                void *p_exmod = 0;
+                XexGetProcedureAddress(krnl, 403, &p_exmod);
+                uint32_t mod_ptr = (p_exmod && kptr_readable((uint32_t)(uintptr_t)p_exmod)) ? *(volatile uint32_t *)(uintptr_t)p_exmod : 0u;
+                if (mod_ptr && kptr_readable(mod_ptr + 0x20u)) {
+                    uint32_t ib = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x18u);
+                    uint32_t ep = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x1Cu);
+                    uint32_t sz = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x20u);
+                    uint32_t ep_w = kptr_readable(ep) ? *(volatile uint32_t *)(uintptr_t)ep : 0u;
+                    fh1_record_call(0x45584543u /* EXEC */, mod_ptr, ib, sz, ep, ep_w);
+                }
+            }
             patch_fh1_title_code();
             ticks++;
             int need_flush = 0;
