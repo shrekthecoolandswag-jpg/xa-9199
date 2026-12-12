@@ -1928,6 +1928,86 @@ static void scan_launch_refs(uint32_t start_va, uint32_t size, uint32_t l_base, 
     }
 }
 
+static void dump_words(uint32_t tag, uint32_t start_va, uint32_t n_quads)
+{
+    for (uint32_t q = 0u; q < n_quads; q++) {
+        uint32_t bva = start_va + q * 16u;
+        uint32_t w0 = kptr_readable(bva)       ? *(volatile uint32_t *)(uintptr_t)bva        : 0u;
+        uint32_t w1 = kptr_readable(bva + 4u)  ? *(volatile uint32_t *)(uintptr_t)(bva + 4u) : 0u;
+        uint32_t w2 = kptr_readable(bva + 8u)  ? *(volatile uint32_t *)(uintptr_t)(bva + 8u) : 0u;
+        uint32_t w3 = kptr_readable(bva + 12u) ? *(volatile uint32_t *)(uintptr_t)(bva + 12u): 0u;
+        fh1_record_call(tag, bva, w0, w1, w2, w3);
+    }
+}
+
+static void find_nearest_krnl_ord(uint32_t va)
+{
+    if (!g_krnl_exp_hdr || !kptr_readable(g_krnl_exp_hdr + 0x2Cu)) return;
+    const volatile uint32_t *exp_hdr = (const volatile uint32_t *)(uintptr_t)g_krnl_exp_hdr;
+    uint32_t exp_cnt  = exp_hdr[0x24u / 4u];
+    uint32_t exp_base = exp_hdr[0x28u / 4u];
+    const volatile uint32_t *exp_tbl = &exp_hdr[11];
+    uint32_t best_ord = 0u, best_addr = 0u;
+    for (uint32_t i = 0u; i < exp_cnt && i < 1200u; i++) {
+        if (!kptr_readable((uint32_t)(uintptr_t)&exp_tbl[i])) break;
+        uint32_t rva = exp_tbl[i];
+        if (!rva) continue;
+        uint32_t addr = 0x80040000u + rva;
+        if (addr <= va && addr > best_addr) {
+            best_addr = addr;
+            best_ord = exp_base + i;
+        }
+    }
+    fh1_record_call(0x4B4F5244u /* KORD */, va, best_ord, best_addr, va - best_addr, 0u);
+}
+
+static void scan_launch_refs_wide(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
+                                  uint32_t tag_hk, uint32_t max_hk)
+{
+    if (!start_va || !size || !l_base || l_end <= l_base) return;
+    uint32_t end_va = start_va + size;
+    uint32_t n_hk = 0u;
+    uint32_t va = start_va & ~3u;
+    while (va < end_va && n_hk < max_hk) {
+        if (!kptr_readable(va)) {
+            va = (va & ~0xFFFu) + 0x1000u;
+            continue;
+        }
+        uint32_t page_end = (va & ~0xFFFu) + 0x1000u;
+        if (page_end > end_va) page_end = end_va;
+        while (va < page_end && n_hk < max_hk) {
+            uint32_t w0 = *(volatile uint32_t *)(uintptr_t)va;
+            if ((w0 >> 26) == 15u && ((w0 >> 16) & 31u) == 0u) {
+                uint32_t r_hi = (w0 >> 21) & 31u;
+                for (uint32_t k = 4u; k <= 8u; k++) {
+                    uint32_t va2 = va + k * 4u;
+                    if (va2 >= end_va) break;
+                    if ((va2 & ~0xFFFu) != (va & ~0xFFFu) && !kptr_readable(va2)) break;
+                    uint32_t w1 = *(volatile uint32_t *)(uintptr_t)va2;
+                    uint32_t op1 = w1 >> 26;
+                    if (op1 == 24u && ((w1 >> 21) & 31u) == r_hi) {
+                        uint32_t tgt = ((w0 & 0xFFFFu) << 16) | (w1 & 0xFFFFu);
+                        if (tgt >= l_base && tgt < l_end) {
+                            fh1_record_call(tag_hk, va, w0, w1, tgt, (k << 8) | op1);
+                            n_hk++;
+                            break;
+                        }
+                    } else if (op1 == 14u && ((w1 >> 16) & 31u) == r_hi) {
+                        int32_t simm = (int32_t)(int16_t)(w1 & 0xFFFFu);
+                        uint32_t tgt = ((w0 & 0xFFFFu) << 16) + (uint32_t)simm;
+                        if (tgt >= l_base && tgt < l_end) {
+                            fh1_record_call(tag_hk, va, w0, w1, tgt, (k << 8) | op1);
+                            n_hk++;
+                            break;
+                        }
+                    }
+                }
+            }
+            va += 4u;
+        }
+    }
+}
+
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
@@ -2182,11 +2262,28 @@ void Fh1NotifyThreadC(void *param) {
                 uint32_t k_size = kptr_readable((uint32_t)(uintptr_t)krnl + 0x20u) ? *(volatile uint32_t *)((uint8_t *)krnl + 0x20) : 0x180000u;
                 if (k_base < 0x80000000u) k_base = 0x80040000u;
                 if (!k_size || k_size > 0x400000u) k_size = 0x180000u;
+                fh1_record_call(0x4B52535Au /* KRSZ */, k_base, k_size, g_xam_base, g_xam_size, 0u);
                 scan_launch_refs(k_base, k_size, l_base, l_end, 0x4C4E4450u /* LNDP */, 0x4C4E484Bu /* LNHK */, 8u, 6u);
+                scan_launch_refs_wide(k_base, k_size, l_base, l_end, 0x4C4E4832u /* LNH2 */, 8u);
                 if (g_xam_base >= 0x81000000u) {
                     uint32_t xsz = g_xam_size ? g_xam_size : 0x280000u;
                     scan_launch_refs(g_xam_base, xsz, l_base, l_end, 0x58414450u /* XADP */, 0x5841484Bu /* XAHK */, 6u, 6u);
+                    if (g_xam_base + xsz > 0x8193612Cu) {
+                        scan_launch_refs(0x8193612Cu, (g_xam_base + xsz) - 0x8193612Cu, l_base, l_end, 0x58414432u, 0x58414832u /* XAH2 */, 0u, 12u);
+                    }
                 }
+                find_nearest_krnl_ord(0x80077B38u);
+                find_nearest_krnl_ord(0x8010BFB4u);
+                find_nearest_krnl_ord(0x80126720u);
+                dump_words(0x4C444D50u /* LDMP */, 0x80077B20u, 2u);
+                dump_words(0x4C444D50u /* LDMP */, 0x8010BFA0u, 2u);
+                dump_words(0x4C444D50u /* LDMP */, 0x80126700u, 4u);
+                dump_words(0x4C444D50u /* LDMP */, 0x91F05C30u, 4u);
+                dump_words(0x4C444D50u /* LDMP */, 0x91F10000u, 2u);
+                dump_words(0x58444D50u /* XDMP */, 0x8190D770u, 4u);
+                dump_words(0x58444D50u /* XDMP */, 0x818FA400u, 3u);
+                dump_words(0x58444D50u /* XDMP */, 0x818FBDF0u, 2u);
+                dump_words(0x58444D50u /* XDMP */, 0x818FF700u, 3u);
             }
         }
     }
@@ -2240,6 +2337,7 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
                 }
+                dump_words(0x56444D50u /* VDMP */, 0x82AC5520u, 3u);
             }
             patch_fh1_title_code();
             ticks++;
