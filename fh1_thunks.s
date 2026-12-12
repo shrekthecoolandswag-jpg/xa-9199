@@ -86,6 +86,8 @@ call_hv_resolve_17:
     NV64_THUNK Fh1LoadExecHook, Fh1LoadExecHookC
     NV64_THUNK Fh1GetProcHook4D, Fh1GetProcHook4DC
     NV64_THUNK Fh1BugCheck, Fh1BugCheckC
+    NV64_THUNK Fh1KeBugCheckExHook, Fh1KeBugCheckExHookC
+    NV64_THUNK Fh1TermTitleHook, Fh1TermTitleHookC
 
     .text
     .globl Fh1Hv18Impl
@@ -272,6 +274,14 @@ Fh1MissCommon:
     MISS_STUB Fh1MissX_1168, 0x0001, 1168
     MISS_STUB Fh1MissX_2197, 0x0001, 2197
     MISS_STUB Fh1MissX_2269, 0x0001, 2269
+
+    .text
+    .globl Fh1GenericMissHook
+    .p2align 2
+Fh1GenericMissHook:
+    lis 11, 0x0009
+    ori 11, 11, 0x9999
+    b Fh1MissCommon
 
     .text
     .globl Fh1DirtyDiscHook
