@@ -929,6 +929,9 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
                 ? resolve_fallback_stub(is_xam, ord, exp_tbl, exp_base, exp_cnt, dep_base)
                 : ((dep_base >= 0x80000000u && exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt && exp_tbl[ord - 1u])
                     ? (dep_base + exp_tbl[ord - 1u]) : alloc_gen_miss_stub(2u, ord));
+            if (va == 0x831EDEDCu || va == 0x831ECEFCu) {
+                fh1_record_call(0x53545542u /* STUB */, (is_xam << 16) | (type & 0xFFFFu), ord, target, va, w0);
+            }
             if (g_in_facade) {
                 fac_buf_append(0x46494D50u /* FIMP */, (is_xam << 16) | (type & 0xFFFFu), ord, target, va, i);
             }
@@ -1369,87 +1372,142 @@ static uint32_t g_exc_seen_addr[16] = {0};
 static uint32_t g_exc_seen_r6[16]   = {0};
 static volatile uint32_t g_exc_seen_cnt = 0;
 static volatile int g_excd_done = 0;
+static volatile uint32_t g_recv_cnt = 0;
+static volatile uint32_t g_dbg0_cnt = 0;
+static volatile int g_spch_done = 0;
+static void dump_words(uint32_t tag, uint32_t start_va, uint32_t n_quads);
 
-void Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
+uint32_t Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
 {
-    if (!g_fh1_launched) return;
-    if (!kptr_readable(r4 + 0x18u)) return;
+    if (!g_fh1_launched) return 0u;
+    if (!kptr_readable(r4 + 0x18u)) return 0u;
     uint32_t code = *(volatile uint32_t *)(uintptr_t)(r4 + 0x00u);
-    if (code == 0x406D1388u) return; /* ignore SetThreadName */
+    if (code == 0x406D1388u) return 0u; /* ignore SetThreadName */
     uint32_t flags   = *(volatile uint32_t *)(uintptr_t)(r4 + 0x04u);
     uint32_t ex_addr = *(volatile uint32_t *)(uintptr_t)(r4 + 0x0Cu);
     uint32_t nparams = *(volatile uint32_t *)(uintptr_t)(r4 + 0x10u);
     uint32_t info0   = (nparams >= 1u) ? *(volatile uint32_t *)(uintptr_t)(r4 + 0x14u) : 0u;
     uint32_t info1   = (nparams >= 2u) ? *(volatile uint32_t *)(uintptr_t)(r4 + 0x18u) : 0u;
 
+    uint32_t ctx_base = (r5 >= 0x10000u && (r5 & 3u) == 0u && kptr_readable(r5 + 0x200u)) ? r5
+                      : ((r3 >= 0x10000u && (r3 & 3u) == 0u && kptr_readable(r3 + 0x200u)) ? r3 : 0u);
+    uint32_t can_recv = 0u;
+    uint32_t r_sp = 0u, r_back = 0u, r_m8 = 0u, r_m4 = 0u, r_b2m8 = 0u;
+    if (code == 0xC0000005u && r6 == 0u && ex_addr >= 0xFFFF0000u && ctx_base) {
+        uint32_t ctx_lr = *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x0Cu);
+        r_sp = *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x24u);
+        r_back = kptr_readable(r_sp) ? *(volatile uint32_t *)(uintptr_t)r_sp : 0u;
+        r_m8 = (r_back >= 0x70000000u && kptr_readable(r_back - 8u)) ? *(volatile uint32_t *)(uintptr_t)(r_back - 8u) : 0u;
+        r_m4 = (r_back >= 0x70000000u && kptr_readable(r_back - 4u)) ? *(volatile uint32_t *)(uintptr_t)(r_back - 4u) : 0u;
+        uint32_t b2 = (r_back >= 0x70000000u && kptr_readable(r_back)) ? *(volatile uint32_t *)(uintptr_t)r_back : 0u;
+        r_b2m8 = (b2 >= 0x70000000u && kptr_readable(b2 - 8u)) ? *(volatile uint32_t *)(uintptr_t)(b2 - 8u) : 0u;
+        if (ctx_lr == 0x82A746B0u && (r_m8 == 0x82A74EFCu || r_m4 == 0x82A74EFCu) && g_recv_cnt < 64u) {
+            can_recv = 1u;
+        }
+    }
+
+    int seen = 0;
     uint32_t n = g_exc_seen_cnt;
     if (n > 16u) n = 16u;
     for (uint32_t i = 0u; i < n; i++) {
-        if (g_exc_seen_code[i] == code && g_exc_seen_addr[i] == ex_addr && g_exc_seen_r6[i] == r6) return;
-    }
-    if (n >= 12u && r6 == 0u && code != 0xC000001Du) return;
-    uint32_t idx = __sync_fetch_and_add(&g_exc_seen_cnt, 1u);
-    if (idx < 16u) {
-        g_exc_seen_code[idx] = code;
-        g_exc_seen_addr[idx] = ex_addr;
-        g_exc_seen_r6[idx]   = r6;
-    } else {
-        return;
-    }
-    fh1_record_call(0x45584331u /* EXC1 */, code, ex_addr, r3, r5, r6);
-    fh1_record_call(0x45584332u /* EXC2 */, flags, nparams, info0, info1, g_getproc_cnt);
-    if (ex_addr >= 0x10000u && (ex_addr & 3u) == 0u && kptr_readable(ex_addr)) {
-        uint32_t wm4 = kptr_readable(ex_addr - 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr - 4u) : 0u;
-        uint32_t w0  = *(volatile uint32_t *)(uintptr_t)ex_addr;
-        uint32_t wp4 = kptr_readable(ex_addr + 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 4u) : 0u;
-        uint32_t wp8 = kptr_readable(ex_addr + 8u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 8u) : 0u;
-        fh1_record_call(0x45584349u /* EXCI */, ex_addr, wm4, w0, wp4, wp8);
-    }
-    if (code != 0x80000003u && !__sync_lock_test_and_set(&g_excd_done, 1)) {
-        uint32_t ctx_base = (r5 >= 0x10000u && (r5 & 3u) == 0u && kptr_readable(r5 + 0x200u)) ? r5
-                          : ((r3 >= 0x10000u && (r3 & 3u) == 0u && kptr_readable(r3 + 0x200u)) ? r3 : 0u);
-        uint32_t sp_found = 0u;
-        if (ctx_base) {
-            uint32_t po[10] = {0}, pw[10] = {0}, pn = 0u;
-            uint32_t stk_hi = ctx_base & 0xFF000000u;
-            for (uint32_t off = 0u; off < 0x280u && pn < 10u; off += 4u) {
-                uint32_t va = ctx_base + off;
-                if (!kptr_readable(va)) break;
-                uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
-                int ok = ((w >= 0x80040000u && w < 0x84000000u) ||
-                          (w >= 0x88000000u && w < 0x8A000000u) ||
-                          (w >= 0xFFFF0000u));
-                if (!sp_found && (w & 0xFF000000u) == stk_hi && w > ctx_base + 0x200u && w < ctx_base + 0x20000u && w != r3) {
-                    sp_found = w;
-                    ok = 1;
-                }
-                if (ok) { po[pn] = off; pw[pn] = w; pn++; }
-            }
-            for (uint32_t i = 0u; i < pn; i += 2u) {
-                fh1_record_call(0x45584344u /* EXCD */, ctx_base, po[i], pw[i],
-                                (i + 1u < pn) ? po[i + 1u] : 0u, (i + 1u < pn) ? pw[i + 1u] : 0u);
-            }
-        }
-        if (sp_found && kptr_readable(sp_found)) {
-            uint32_t sw[8] = {0}, sn = 0u;
-            for (uint32_t off = 0u; off < 0x400u && sn < 8u; off += 4u) {
-                uint32_t va = sp_found + off;
-                if (!kptr_readable(va)) break;
-                uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
-                if ((w >= 0x82000000u && w < 0x84000000u) || (w >= 0x88000000u && w < 0x8A000000u)) {
-                    int dup = 0;
-                    for (uint32_t j = 0u; j < sn; j++) if (sw[j] == w) { dup = 1; break; }
-                    if (!dup) sw[sn++] = w;
-                }
-            }
-            for (uint32_t i = 0u; i < sn; i += 4u) {
-                fh1_record_call(0x45584353u /* EXCS */, sp_found, sw[i],
-                                (i + 1u < sn) ? sw[i + 1u] : 0u,
-                                (i + 2u < sn) ? sw[i + 2u] : 0u,
-                                (i + 3u < sn) ? sw[i + 3u] : 0u);
-            }
+        if (g_exc_seen_code[i] == code && g_exc_seen_addr[i] == ex_addr && g_exc_seen_r6[i] == r6) {
+            seen = 1;
+            break;
         }
     }
+    if (!seen) {
+        if (n >= 12u && r6 == 0u && code != 0xC000001Du) seen = 1;
+    }
+    if (!seen) {
+        uint32_t idx = __sync_fetch_and_add(&g_exc_seen_cnt, 1u);
+        if (idx < 16u) {
+            g_exc_seen_code[idx] = code;
+            g_exc_seen_addr[idx] = ex_addr;
+            g_exc_seen_r6[idx]   = r6;
+            fh1_record_call(0x45584331u /* EXC1 */, code, ex_addr, r3, r5, r6);
+            fh1_record_call(0x45584332u /* EXC2 */, flags, nparams, info0, info1, g_getproc_cnt);
+            if (code == 0x80000003u && g_dbg0_cnt < 2u) {
+                g_dbg0_cnt++;
+                if (info0 >= 0x10000u && kptr_readable(info0 + 12u)) dump_words(0x44424730u /* DBG0 */, info0, 1u);
+                if (info1 >= 0x10000u && kptr_readable(info1 + 12u)) dump_words(0x44424731u /* DBG1 */, info1, 1u);
+            }
+            if (ex_addr >= 0x10000u && (ex_addr & 3u) == 0u && kptr_readable(ex_addr)) {
+                uint32_t wm4 = kptr_readable(ex_addr - 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr - 4u) : 0u;
+                uint32_t w0  = *(volatile uint32_t *)(uintptr_t)ex_addr;
+                uint32_t wp4 = kptr_readable(ex_addr + 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 4u) : 0u;
+                uint32_t wp8 = kptr_readable(ex_addr + 8u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 8u) : 0u;
+                fh1_record_call(0x45584349u /* EXCI */, ex_addr, wm4, w0, wp4, wp8);
+            }
+            if (code != 0x80000003u && !__sync_lock_test_and_set(&g_excd_done, 1)) {
+                uint32_t sp_found = 0u;
+                if (ctx_base) {
+                    uint32_t po[10] = {0}, pw[10] = {0}, pn = 0u;
+                    uint32_t stk_hi = ctx_base & 0xFF000000u;
+                    for (uint32_t off = 0u; off < 0x280u && pn < 10u; off += 4u) {
+                        uint32_t va = ctx_base + off;
+                        if (!kptr_readable(va)) break;
+                        uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
+                        int ok = ((w >= 0x80040000u && w < 0x84000000u) ||
+                                  (w >= 0x88000000u && w < 0x8A000000u) ||
+                                  (w >= 0xFFFF0000u));
+                        if (!sp_found && (w & 0xFF000000u) == stk_hi && w > ctx_base + 0x200u && w < ctx_base + 0x20000u && w != r3) {
+                            sp_found = w;
+                            ok = 1;
+                        }
+                        if (ok) { po[pn] = off; pw[pn] = w; pn++; }
+                    }
+                    for (uint32_t i = 0u; i < pn; i += 2u) {
+                        fh1_record_call(0x45584344u /* EXCD */, ctx_base, po[i], pw[i],
+                                        (i + 1u < pn) ? po[i + 1u] : 0u, (i + 1u < pn) ? pw[i + 1u] : 0u);
+                    }
+                    uint32_t ddmp_cnt = kptr_readable(0x833165BCu) ? *(volatile uint32_t *)(uintptr_t)0x833165BCu : 0u;
+                    if (!__sync_lock_test_and_set(&g_spch_done, 1)) {
+                        fh1_record_call(0x53504348u /* SPCH */, r_sp, r_back, r_m8, r_b2m8, ddmp_cnt);
+                        fh1_record_call(0x47505233u /* GPR3 */,
+                                        *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x34u),
+                                        *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x3Cu),
+                                        *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x44u),
+                                        *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x4Cu),
+                                        *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x54u));
+                    }
+                }
+                if (sp_found && kptr_readable(sp_found)) {
+                    uint32_t sw[8] = {0}, sn = 0u;
+                    for (uint32_t off = 0u; off < 0x400u && sn < 8u; off += 4u) {
+                        uint32_t va = sp_found + off;
+                        if (!kptr_readable(va)) break;
+                        uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
+                        if ((w >= 0x82000000u && w < 0x84000000u) || (w >= 0x88000000u && w < 0x8A000000u)) {
+                            int dup = 0;
+                            for (uint32_t j = 0u; j < sn; j++) if (sw[j] == w) { dup = 1; break; }
+                            if (!dup) sw[sn++] = w;
+                        }
+                    }
+                    for (uint32_t i = 0u; i < sn; i += 4u) {
+                        fh1_record_call(0x45584353u /* EXCS */, sp_found, sw[i],
+                                        (i + 1u < sn) ? sw[i + 1u] : 0u,
+                                        (i + 2u < sn) ? sw[i + 2u] : 0u,
+                                        (i + 3u < sn) ? sw[i + 3u] : 0u);
+                    }
+                }
+            }
+        }
+    }
+
+    if (can_recv) {
+        uint32_t rc = __sync_fetch_and_add(&g_recv_cnt, 1u);
+        if (rc < 64u) {
+            if (rc < 3u) {
+                uint32_t ddmp_cnt = kptr_readable(0x833165BCu) ? *(volatile uint32_t *)(uintptr_t)0x833165BCu : 0u;
+                fh1_record_call(0x52454356u /* RECV */, rc, ex_addr, r_sp, r_back, ddmp_cnt);
+            }
+            *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x08u) = 0x82A746B0u;
+            *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x30u) = 0xFFFFFFFFu;
+            *(volatile uint32_t *)(uintptr_t)(ctx_base + 0x34u) = 0xC0000001u;
+            return 1u;
+        }
+    }
+    return 0u;
 }
 
 NTSTATUS Fh1TermTitleHookC(NTSTATUS exit_code, uint32_t caller_lr, uint32_t caller_sp)
@@ -1628,14 +1686,16 @@ typedef void (*pfnAesCbc)(const void *state, const uint8_t *in, uint32_t len, ui
 static uint32_t g_pdbg_cnt = 0;
 static uint32_t g_pdbg_last_vg = 0xFFFFFFFFu;
 
+static uint32_t Fh1SafeFailRead(void) {
+    return 0xC0000001u;
+}
+
 static void patch_fh1_title_code(void) {
-    if (!g_pfn_mmp) return;
-    uint32_t ph0   = g_pfn_mmp((void *)0x82000000u);
-    uint32_t ph_vg = g_pfn_mmp((void *)0x82481324u);
-    uint32_t ph_fb = g_pfn_mmp((void *)0x82C0ADB8u);
-    uint32_t w0     = (ph0   && ph0   < 0x20000000u) ? *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph0)   : 0u;
-    uint32_t cur_vg = (ph_vg && ph_vg < 0x20000000u) ? *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph_vg) : 0u;
-    uint32_t cur_fb = (ph_fb && ph_fb < 0x20000000u) ? *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph_fb) : 0u;
+    uint32_t w0     = kptr_readable(0x82000000u) ? *(volatile uint32_t *)(uintptr_t)0x82000000u : 0u;
+    uint32_t cur_vg = kptr_readable(0x82481324u) ? *(volatile uint32_t *)(uintptr_t)0x82481324u : 0u;
+    uint32_t cur_fb = kptr_readable(0x82C0ADB8u) ? *(volatile uint32_t *)(uintptr_t)0x82C0ADB8u : 0u;
+    uint32_t ph0    = g_pfn_mmp ? g_pfn_mmp((void *)0x82000000u) : 0u;
+    uint32_t ph_vg  = g_pfn_mmp ? g_pfn_mmp((void *)0x82481324u) : 0u;
 
     static int g_pdbg_mz = 0;
     if (g_pdbg_cnt == 0u || (g_pdbg_cnt < 3u && cur_vg != g_pdbg_last_vg) || (w0 == 0x4D5A9000u && !g_pdbg_mz)) {
@@ -1645,23 +1705,23 @@ static void patch_fh1_title_code(void) {
         fh1_record_call(0x50444247u /* PDBG */, ph0, w0, ph_vg, cur_vg, cur_fb);
     }
 
+    if (w0 != 0x4D5A9000u) return;
+
     /* Patch 1: 0x82481324 video facade gate -> unconditional branch to intro video bctrl */
-    if (ph_vg && ph_vg < 0x20000000u && cur_vg == 0x409A000Cu) {
-        volatile uint32_t *p_vg = (volatile uint32_t *)(uintptr_t)(0x80000000u | ph_vg);
+    if (cur_vg == 0x409A000Cu && kptr_readable(0x82481328u)) {
+        volatile uint32_t *p_vg = (volatile uint32_t *)(uintptr_t)0x82481324u;
         uint32_t old_vg1 = p_vg[1];
         p_vg[0] = 0x4800000Cu; /* b 0x82481330 */
         p_vg[1] = 0x60000000u; /* nop */
         flush_icache_word(&p_vg[0]);
         flush_icache_word(&p_vg[1]);
-        flush_icache_word((volatile uint32_t *)(uintptr_t)0x82481324u);
-        flush_icache_word((volatile uint32_t *)(uintptr_t)0x82481328u);
         fh1_record_call(0x56475041u /* VGPA */, 0x82481324u, cur_vg, old_vg1, p_vg[0], ph_vg);
         cur_vg = p_vg[0];
     }
 
     /* Patch 2: 0x82C0ADB8 central dirty-disc / fatal abort helper -> Fh1DirtyDiscHook */
-    if ((cur_vg == 0x409A000Cu || cur_vg == 0x4800000Cu) && ph_fb && ph_fb < 0x20000000u) {
-        volatile uint32_t *p_fb = (volatile uint32_t *)(uintptr_t)(0x80000000u | ph_fb);
+    if ((cur_vg == 0x409A000Cu || cur_vg == 0x4800000Cu) && kptr_readable(0x82C0ADC4u)) {
+        volatile uint32_t *p_fb = (volatile uint32_t *)(uintptr_t)0x82C0ADB8u;
         uint32_t ddh = (uint32_t)(uintptr_t)Fh1DirtyDiscHook;
         uint32_t expect0 = 0x3D600000u | (ddh >> 16);
         if (p_fb[0] != expect0) {
@@ -1674,8 +1734,7 @@ static void patch_fh1_title_code(void) {
             flush_icache_word(&p_fb[1]);
             flush_icache_word(&p_fb[2]);
             flush_icache_word(&p_fb[3]);
-            flush_icache_word((volatile uint32_t *)(uintptr_t)0x82C0ADB8u);
-            fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, ph_fb, orig_fb0, ddh, 0u);
+            fh1_record_call(0x46425041u /* FBPA */, 0x82C0ADB8u, orig_fb0, p_fb[0], ddh, cur_vg);
         }
     }
 }
@@ -1891,7 +1950,7 @@ static void hex8(char *dst, uint32_t v)
 static void flush_log_to_hdd(void)
 {
     while (__sync_lock_test_and_set(&g_flush_lock, 1)) {}
-    static char out[16384];
+    static char out[20480] = {0};
     char *p = out;
     const char *hdr = "FH1_SHIM krnl_max=00000000 xam_max=00000000 tid=00000000 cnt=00000000\r\n";
     for (int i = 0; hdr[i]; i++) *p++ = hdr[i];
@@ -1902,7 +1961,7 @@ static void flush_log_to_hdd(void)
 
     uint32_t cur = g_fh1_log.count;
     if (cur > LOG_CAP) cur = LOG_CAP;
-    for (uint32_t i = 0; i < cur && (p - out) < 16000; i++) {
+    for (uint32_t i = 0; i < cur && (p - out) < 20000; i++) {
         const char *row = "E mod=00000000 ord=00000000 lr=00000000 r3=00000000 r4=00000000 r5=00000000\r\n";
         for (int j = 0; row[j]; j++) p[j] = row[j];
         hex8(p + 6,  g_fh1_log.entries[i].mod);
@@ -2439,6 +2498,29 @@ void Fh1NotifyThreadC(void *param) {
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
                     dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 12u);
                     dump_words(0x44444D50u /* DDMP */, 0x83316580u, 6u);
+                    dump_words(0x53314450u /* S1DP */, 0x831EDEC0u, 4u);
+                    dump_words(0x53324450u /* S2DP */, 0x831ECEE0u, 4u);
+                    dump_words(0x5647444Du /* VGDM */, 0x82481310u, 2u);
+                    dump_words(0x4642444Du /* FBDM */, 0x82C0ADA8u, 2u);
+                    dump_words(0x4352444Du /* CRDM */, 0x82A74EC0u, 3u);
+                    if (kptr_readable(0x831EDEDCu) && kptr_readable(0x831EDEE8u)) {
+                        volatile uint32_t *ps = (volatile uint32_t *)(uintptr_t)0x831EDEDCu;
+                        uint32_t s0 = ps[0], s1 = ps[1], s2 = ps[2], s3 = ps[3];
+                        if ((s0 & 0xFFFF0000u) == 0x3D600000u && (s1 & 0xFFFF0000u) == 0x616B0000u &&
+                            s2 == 0x7D6903A6u && s3 == 0x4E800420u) {
+                            uint32_t tgt = ((s0 & 0xFFFFu) << 16) | (s1 & 0xFFFFu);
+                            if (kptr_readable(tgt)) dump_words(0x54444D50u /* TDMP */, tgt, 2u);
+                            if (!kptr_readable(tgt) || tgt == 0u || tgt >= 0xFFFF0000u || tgt == VA_STUB_MISS) {
+                                uint32_t sfr = (uint32_t)(uintptr_t)Fh1SafeFailRead;
+                                ps[0] = 0x3D600000u | (sfr >> 16);
+                                ps[1] = 0x616B0000u | (sfr & 0xFFFFu);
+                                flush_icache_word(&ps[0]);
+                                flush_icache_word(&ps[1]);
+                                fh1_record_call(0x42414454u /* BADT */, 0x831EDEDCu, tgt, s0, s1, sfr);
+                            }
+                        }
+                    }
+                    patch_fh1_title_code();
                     flush_log_to_hdd();
                 }
 
