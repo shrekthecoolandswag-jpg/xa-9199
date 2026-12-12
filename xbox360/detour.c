@@ -6,7 +6,7 @@
 #include "../core/platform.h"
 #include "detour.h"
 
-#define TRAMPOLINES 8
+#define TRAMPOLINES 12
 
 extern u32 xa_trampolines[TRAMPOLINES * DETOUR_TRAMPOLINE_WORDS];
 static int trampolines_used;

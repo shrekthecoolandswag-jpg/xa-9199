@@ -87,7 +87,123 @@ call_hv_resolve_17:
     NV64_THUNK Fh1GetProcHook4D, Fh1GetProcHook4DC
     NV64_THUNK Fh1BugCheck, Fh1BugCheckC
     NV64_THUNK Fh1KeBugCheckExHook, Fh1KeBugCheckExHookC
-    NV64_THUNK Fh1TermTitleHook, Fh1TermTitleHookC
+    .text
+    .globl Fh1TermTitleHook
+    .p2align 2
+Fh1TermTitleHook:
+    mflr 0
+    stwu 1, -240(1)
+    stw 0, 224(1)
+    std 3, 16(1)
+    std 4, 24(1)
+    std 5, 32(1)
+    std 6, 40(1)
+    std 7, 48(1)
+    std 8, 56(1)
+    std 9, 64(1)
+    std 10, 72(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    mr 4, 0
+    addi 5, 1, 240
+    bl Fh1TermTitlePreC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    ld 3, 16(1)
+    ld 4, 24(1)
+    ld 5, 32(1)
+    ld 6, 40(1)
+    ld 7, 48(1)
+    ld 8, 56(1)
+    ld 9, 64(1)
+    ld 10, 72(1)
+    lwz 0, 224(1)
+    mtlr 0
+    addi 1, 1, 240
+    lis 11, (d_termtitle + 24)@ha
+    lwz 11, (d_termtitle + 24)@l(11)
+    mtctr 11
+    bctr
+
+    .text
+    .globl Fh1RaiseExcHook
+    .p2align 2
+Fh1RaiseExcHook:
+    mflr 0
+    stwu 1, -240(1)
+    stw 0, 224(1)
+    std 3, 16(1)
+    std 4, 24(1)
+    std 5, 32(1)
+    std 6, 40(1)
+    std 7, 48(1)
+    std 8, 56(1)
+    std 9, 64(1)
+    std 10, 72(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    mr 4, 0
+    bl Fh1RaiseExcPreC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    ld 3, 16(1)
+    ld 4, 24(1)
+    ld 5, 32(1)
+    ld 6, 40(1)
+    ld 7, 48(1)
+    ld 8, 56(1)
+    ld 9, 64(1)
+    ld 10, 72(1)
+    lwz 0, 224(1)
+    mtlr 0
+    addi 1, 1, 240
+    lis 11, (d_raiseexc + 24)@ha
+    lwz 11, (d_raiseexc + 24)@l(11)
+    mtctr 11
+    bctr
+
+    .text
+    .globl Fh1NotifyUiHook
+    .p2align 2
+Fh1NotifyUiHook:
+    mflr 0
+    stwu 1, -240(1)
+    stw 0, 224(1)
+    std 3, 16(1)
+    std 4, 24(1)
+    std 5, 32(1)
+    std 6, 40(1)
+    std 7, 48(1)
+    std 8, 56(1)
+    std 9, 64(1)
+    std 10, 72(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    mr 7, 0
+    bl Fh1NotifyUiPreC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (80 + (\r - 14) * 8)(1)
+    .endr
+    ld 3, 16(1)
+    ld 4, 24(1)
+    ld 5, 32(1)
+    ld 6, 40(1)
+    ld 7, 48(1)
+    ld 8, 56(1)
+    ld 9, 64(1)
+    ld 10, 72(1)
+    lwz 0, 224(1)
+    mtlr 0
+    addi 1, 1, 240
+    lis 11, (d_notify + 24)@ha
+    lwz 11, (d_notify + 24)@l(11)
+    mtctr 11
+    bctr
 
     .text
     .globl Fh1Hv18Impl
@@ -149,7 +265,7 @@ Fh1Hv17Impl:
     .globl xa_trampolines
     .p2align 4
 xa_trampolines:
-    .space 8 * 30 * 4
+    .space 12 * 30 * 4
 
 # xa_kcall9(args, fn): calls kernel function fn with the nine u32 arguments at args.
 # The 360 ABI reads a ninth argument from its 8-byte parameter slot, low word at
@@ -302,3 +418,163 @@ Fh1DirtyDiscHook:
     mtlr 0
     addi 1, 1, 176
     blr
+
+
+    .text
+    .globl Fh1GenCommon
+    .p2align 2
+Fh1GenCommon:
+    mflr 12
+    stwu 1, -176(1)
+    stw 12, 168(1)
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    std \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    mr 6, 4
+    mr 5, 3
+    mr 4, 12
+    mr 3, 11
+    bl Fh1GenMissLogC
+    .irp r, 14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ld \r, (16 + (\r - 14) * 8)(1)
+    .endr
+    lwz 12, 168(1)
+    mtlr 12
+    addi 1, 1, 176
+    lis 11, 0x8012
+    ori 11, 11, 0xBB04
+    mtctr 11
+    bctr
+
+    .text
+    .globl Fh1GenTable
+    .p2align 2
+Fh1GenTable:
+    li 11, 0
+    b Fh1GenCommon
+    li 11, 1
+    b Fh1GenCommon
+    li 11, 2
+    b Fh1GenCommon
+    li 11, 3
+    b Fh1GenCommon
+    li 11, 4
+    b Fh1GenCommon
+    li 11, 5
+    b Fh1GenCommon
+    li 11, 6
+    b Fh1GenCommon
+    li 11, 7
+    b Fh1GenCommon
+    li 11, 8
+    b Fh1GenCommon
+    li 11, 9
+    b Fh1GenCommon
+    li 11, 10
+    b Fh1GenCommon
+    li 11, 11
+    b Fh1GenCommon
+    li 11, 12
+    b Fh1GenCommon
+    li 11, 13
+    b Fh1GenCommon
+    li 11, 14
+    b Fh1GenCommon
+    li 11, 15
+    b Fh1GenCommon
+    li 11, 16
+    b Fh1GenCommon
+    li 11, 17
+    b Fh1GenCommon
+    li 11, 18
+    b Fh1GenCommon
+    li 11, 19
+    b Fh1GenCommon
+    li 11, 20
+    b Fh1GenCommon
+    li 11, 21
+    b Fh1GenCommon
+    li 11, 22
+    b Fh1GenCommon
+    li 11, 23
+    b Fh1GenCommon
+    li 11, 24
+    b Fh1GenCommon
+    li 11, 25
+    b Fh1GenCommon
+    li 11, 26
+    b Fh1GenCommon
+    li 11, 27
+    b Fh1GenCommon
+    li 11, 28
+    b Fh1GenCommon
+    li 11, 29
+    b Fh1GenCommon
+    li 11, 30
+    b Fh1GenCommon
+    li 11, 31
+    b Fh1GenCommon
+    li 11, 32
+    b Fh1GenCommon
+    li 11, 33
+    b Fh1GenCommon
+    li 11, 34
+    b Fh1GenCommon
+    li 11, 35
+    b Fh1GenCommon
+    li 11, 36
+    b Fh1GenCommon
+    li 11, 37
+    b Fh1GenCommon
+    li 11, 38
+    b Fh1GenCommon
+    li 11, 39
+    b Fh1GenCommon
+    li 11, 40
+    b Fh1GenCommon
+    li 11, 41
+    b Fh1GenCommon
+    li 11, 42
+    b Fh1GenCommon
+    li 11, 43
+    b Fh1GenCommon
+    li 11, 44
+    b Fh1GenCommon
+    li 11, 45
+    b Fh1GenCommon
+    li 11, 46
+    b Fh1GenCommon
+    li 11, 47
+    b Fh1GenCommon
+    li 11, 48
+    b Fh1GenCommon
+    li 11, 49
+    b Fh1GenCommon
+    li 11, 50
+    b Fh1GenCommon
+    li 11, 51
+    b Fh1GenCommon
+    li 11, 52
+    b Fh1GenCommon
+    li 11, 53
+    b Fh1GenCommon
+    li 11, 54
+    b Fh1GenCommon
+    li 11, 55
+    b Fh1GenCommon
+    li 11, 56
+    b Fh1GenCommon
+    li 11, 57
+    b Fh1GenCommon
+    li 11, 58
+    b Fh1GenCommon
+    li 11, 59
+    b Fh1GenCommon
+    li 11, 60
+    b Fh1GenCommon
+    li 11, 61
+    b Fh1GenCommon
+    li 11, 62
+    b Fh1GenCommon
+    li 11, 63
+    b Fh1GenCommon
