@@ -65,6 +65,7 @@ static struct detour d_upddlg     = {0};
 static volatile int  g_dash_ready = 0;
 static volatile int  g_fh1_launched = 0;
 static volatile uint32_t g_xam_base = 0;
+static volatile uint32_t g_xam_size = 0;
 static volatile int g_flush_lock = 0;
 static volatile uint32_t g_xmedia_st = 0;
 static volatile uint32_t g_xmedia_mod = 0;
@@ -788,16 +789,14 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
 
 static volatile int g_in_facade = 0;
 static volatile int g_fac_lock = 0;
-static char g_fac_buf[2048] = {0};
+static char g_fac_buf[8192] = {0};
 static uint32_t g_fac_len = 0u;
 extern uint32_t xa_kcall9(const void *args, const void *fn);
 static void fac_hex8(char *dst, uint32_t v) {
     const char *h = "0123456789ABCDEF";
     for (int i = 7; i >= 0; i--) { dst[i] = h[v & 0xF]; v >>= 4; }
 }
-static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
-    if (!g_in_facade) return;
-    while (__sync_lock_test_and_set(&g_fac_lock, 1)) {}
+static void fac_buf_append_locked(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
     if (g_fac_len + 64u < sizeof(g_fac_buf)) {
         char *dst = g_fac_buf + g_fac_len;
         const char *fmt = "00000000 00000000 00000000 00000000 00000000 00000000\r\n";
@@ -810,6 +809,17 @@ static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uin
         fac_hex8(dst + 45, e);
         g_fac_len += 55u;
     }
+}
+static void fac_buf_append(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
+    if (!g_in_facade) return;
+    while (__sync_lock_test_and_set(&g_fac_lock, 1)) {}
+    fac_buf_append_locked(tag, a, b, c, d, e);
+    __sync_lock_release(&g_fac_lock);
+}
+static void fac_trace_line(uint32_t tag, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) {
+    if (!g_in_facade) return;
+    while (__sync_lock_test_and_set(&g_fac_lock, 1)) {}
+    fac_buf_append_locked(tag, a, b, c, d, e);
     const char *paths[2] = { "\\Device\\Mass0\\fh1_fac.txt", "\\Device\\Harddisk0\\Partition1\\fh1_fac.txt" };
     for (int i = 0; i < 2; i++) {
         uint16_t len = (uint16_t)__builtin_strlen(paths[i]);
@@ -919,6 +929,9 @@ uint32_t Fh1Hv17HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t imp_va) {
                 ? resolve_fallback_stub(is_xam, ord, exp_tbl, exp_base, exp_cnt, dep_base)
                 : ((dep_base >= 0x80000000u && exp_tbl && exp_base == 1u && ord >= 1u && (ord - 1u) < exp_cnt && exp_tbl[ord - 1u])
                     ? (dep_base + exp_tbl[ord - 1u]) : alloc_gen_miss_stub(2u, ord));
+            if (g_in_facade) {
+                fac_buf_append(0x46494D50u /* FIMP */, (is_xam << 16) | (type & 0xFFFFu), ord, target, va, i);
+            }
             if (type == 0u) {
                 *p0 = target;
                 flush_icache_word(p0);
@@ -1352,19 +1365,33 @@ NTSTATUS Fh1TermTitleHookC(NTSTATUS exit_code, uint32_t caller_lr, uint32_t call
 {
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     fh1_record_call(0x54544552u /* TTER */, (uint32_t)exit_code, caller_lr, caller_sp, g_xmedia_mod, g_getproc_cnt);
+    if (g_fh1_launched) {
+        static int xamc_done = 0;
+        if (!xamc_done && caller_lr >= 0x81800000u && caller_lr < 0x81E00000u && (caller_lr & 3u) == 0u) {
+            xamc_done = 1;
+            for (uint32_t base = caller_lr - 0x20u; base <= caller_lr; base += 0x10u) {
+                uint32_t w0 = kptr_readable(base)       ? *(volatile uint32_t *)(uintptr_t)base        : 0u;
+                uint32_t w1 = kptr_readable(base + 4u)  ? *(volatile uint32_t *)(uintptr_t)(base + 4u) : 0u;
+                uint32_t w2 = kptr_readable(base + 8u)  ? *(volatile uint32_t *)(uintptr_t)(base + 8u) : 0u;
+                uint32_t w3 = kptr_readable(base + 12u) ? *(volatile uint32_t *)(uintptr_t)(base + 12u): 0u;
+                fh1_record_call(0x58414D43u /* XAMC */, base, w0, w1, w2, w3);
+            }
+        }
+    }
     if (g_fh1_launched && caller_sp >= 0x70000000u && (caller_sp & 3u) == 0u) {
-        uint32_t st_words[16] = {0};
+        uint32_t st_words[24] = {0};
         uint32_t st_n = 0u;
         uint32_t exc_logged = 0u;
-        for (uint32_t off = 0u; off < 0x500u; off += 4u) {
+        for (uint32_t off = 0u; off < 0x600u; off += 4u) {
             uint32_t va = caller_sp + off;
             if (!kptr_readable(va)) break;
             uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
-            int interesting = ((w >= 0x80040000u && w < 0x80140000u) ||
+            int interesting = ((w >= 0x80040000u && w < 0x801C0000u) ||
+                               (w >= 0x81800000u && w < 0x81E00000u) ||
                                (w >= 0x82000000u && w < 0x84000000u) ||
                                (w >= 0x88000000u && w < 0x94000000u) ||
                                (w >= 0xC0000000u && w < 0xC0100000u));
-            if (interesting && st_n < 16u) {
+            if (interesting && st_n < 24u) {
                 int dup = 0;
                 for (uint32_t j = 0; j < st_n; j++) {
                     if (st_words[j] == w) { dup = 1; break; }
@@ -1519,7 +1546,9 @@ static void patch_fh1_title_code(void) {
     uint32_t cur_vg = (ph_vg && ph_vg < 0x20000000u) ? *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph_vg) : 0u;
     uint32_t cur_fb = (ph_fb && ph_fb < 0x20000000u) ? *(volatile uint32_t *)(uintptr_t)(0x80000000u | ph_fb) : 0u;
 
-    if (g_pdbg_cnt == 0u || (g_pdbg_cnt < 3u && cur_vg != g_pdbg_last_vg)) {
+    static int g_pdbg_mz = 0;
+    if (g_pdbg_cnt == 0u || (g_pdbg_cnt < 3u && cur_vg != g_pdbg_last_vg) || (w0 == 0x4D5A9000u && !g_pdbg_mz)) {
+        if (w0 == 0x4D5A9000u) g_pdbg_mz = 1;
         g_pdbg_cnt++;
         g_pdbg_last_vg = cur_vg;
         fh1_record_call(0x50444247u /* PDBG */, ph0, w0, ph_vg, cur_vg, cur_fb);
@@ -1848,6 +1877,57 @@ void Fh1SysFlushThreadC(void *param) {
     }
 }
 
+static void scan_launch_refs(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
+                             uint32_t tag_dp, uint32_t tag_hk, uint32_t max_dp, uint32_t max_hk)
+{
+    if (!start_va || !size || !l_base || l_end <= l_base) return;
+    uint32_t end_va = start_va + size;
+    uint32_t n_dp = 0u, n_hk = 0u;
+    uint32_t va = start_va & ~3u;
+    while (va < end_va && (n_dp < max_dp || n_hk < max_hk)) {
+        if (!kptr_readable(va)) {
+            va = (va & ~0xFFFu) + 0x1000u;
+            continue;
+        }
+        uint32_t page_end = (va & ~0xFFFu) + 0x1000u;
+        if (page_end > end_va) page_end = end_va;
+        while (va < page_end && (n_dp < max_dp || n_hk < max_hk)) {
+            uint32_t w0 = *(volatile uint32_t *)(uintptr_t)va;
+            if (n_dp < max_dp && w0 >= l_base && w0 < l_end) {
+                fh1_record_call(tag_dp, va, w0, 0u, 0u, 0u);
+                n_dp++;
+            }
+            if (n_hk < max_hk && (w0 >> 26) == 15u && ((w0 >> 16) & 31u) == 0u) {
+                uint32_t r_hi = (w0 >> 21) & 31u;
+                for (uint32_t k = 1u; k <= 3u; k++) {
+                    uint32_t va2 = va + k * 4u;
+                    if (va2 >= end_va) break;
+                    if ((va2 & ~0xFFFu) != (va & ~0xFFFu) && !kptr_readable(va2)) break;
+                    uint32_t w1 = *(volatile uint32_t *)(uintptr_t)va2;
+                    uint32_t op1 = w1 >> 26;
+                    if (op1 == 24u && ((w1 >> 21) & 31u) == r_hi) {
+                        uint32_t tgt = ((w0 & 0xFFFFu) << 16) | (w1 & 0xFFFFu);
+                        if (tgt >= l_base && tgt < l_end) {
+                            fh1_record_call(tag_hk, va, w0, w1, tgt, (k << 8) | op1);
+                            n_hk++;
+                            break;
+                        }
+                    } else if (op1 == 14u && ((w1 >> 16) & 31u) == r_hi) {
+                        int32_t simm = (int32_t)(int16_t)(w1 & 0xFFFFu);
+                        uint32_t tgt = ((w0 & 0xFFFFu) << 16) + (uint32_t)simm;
+                        if (tgt >= l_base && tgt < l_end) {
+                            fh1_record_call(tag_hk, va, w0, w1, tgt, (k << 8) | op1);
+                            n_hk++;
+                            break;
+                        }
+                    }
+                }
+            }
+            va += 4u;
+        }
+    }
+}
+
 void Fh1NotifyThreadC(void *param) {
     (void)param;
     int64_t interval = -40000000LL;
@@ -1964,6 +2044,7 @@ void Fh1NotifyThreadC(void *param) {
         g_xam_base = xam_base;
         if ((xam_base & 0xFF000000) == 0x81000000) {
             if (xam_size == 0 || xam_size > 0x400000) xam_size = 0x280000;
+            g_xam_size = xam_size;
             patch_revision_mismatch_in_range(xam_base, xam_base + xam_size);
         }
         /* keep xam sec_info+0x160 untouched for Guide/XeXMenu & sc 0x17 */
@@ -2084,20 +2165,27 @@ void Fh1NotifyThreadC(void *param) {
             uint32_t l_base = (h_launch && kptr_readable((uint32_t)(uintptr_t)h_launch + 0x18u)) ? *(volatile uint32_t *)((uint8_t *)h_launch + 0x18) : 0u;
             uint32_t l_size = (h_launch && kptr_readable((uint32_t)(uintptr_t)h_launch + 0x20u)) ? *(volatile uint32_t *)((uint8_t *)h_launch + 0x20) : 0u;
             fh1_record_call(0x4C4E4348u /* LNCH */, (uint32_t)(uintptr_t)h_launch, l_base, l_size, (uint32_t)(uintptr_t)p_dbg89, dbg89_v);
+            if (p_dbg89) {
+                uint32_t dbase = ((uint32_t)(uintptr_t)p_dbg89 - 16u) & ~3u;
+                for (uint32_t off = 0u; off < 32u; off += 16u) {
+                    uint32_t bva = dbase + off;
+                    uint32_t w0 = kptr_readable(bva)       ? *(volatile uint32_t *)(uintptr_t)bva        : 0u;
+                    uint32_t w1 = kptr_readable(bva + 4u)  ? *(volatile uint32_t *)(uintptr_t)(bva + 4u) : 0u;
+                    uint32_t w2 = kptr_readable(bva + 8u)  ? *(volatile uint32_t *)(uintptr_t)(bva + 8u) : 0u;
+                    uint32_t w3 = kptr_readable(bva + 12u) ? *(volatile uint32_t *)(uintptr_t)(bva + 12u): 0u;
+                    fh1_record_call(0x44424738u /* DBG8 */, bva, w0, w1, w2, w3);
+                }
+            }
             if (l_base && l_size && l_size < 0x1000000u) {
                 uint32_t l_end = l_base + l_size;
-                uint32_t found = 0u;
-                for (uint32_t va = 0x80060000u; va < 0x8012AFC0u && found < 4u; va += 4u) {
-                    if ((va & 0xFFFu) == 0u && !kptr_readable(va)) { va += 0xFFCu; continue; }
-                    volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)va;
-                    uint32_t w0 = p[0], w1 = p[1];
-                    if ((w0 >> 26) == 15u && (w1 >> 26) == 24u && ((w0 >> 21) & 31u) == ((w1 >> 21) & 31u)) {
-                        uint32_t tgt = ((w0 & 0xFFFFu) << 16) | (w1 & 0xFFFFu);
-                        if (tgt >= l_base && tgt < l_end) {
-                            fh1_record_call(0x4C4E484Bu /* LNHK */, va, w0, w1, tgt, 0u);
-                            found++;
-                        }
-                    }
+                uint32_t k_base = kptr_readable((uint32_t)(uintptr_t)krnl + 0x18u) ? *(volatile uint32_t *)((uint8_t *)krnl + 0x18) : 0x80040000u;
+                uint32_t k_size = kptr_readable((uint32_t)(uintptr_t)krnl + 0x20u) ? *(volatile uint32_t *)((uint8_t *)krnl + 0x20) : 0x180000u;
+                if (k_base < 0x80000000u) k_base = 0x80040000u;
+                if (!k_size || k_size > 0x400000u) k_size = 0x180000u;
+                scan_launch_refs(k_base, k_size, l_base, l_end, 0x4C4E4450u /* LNDP */, 0x4C4E484Bu /* LNHK */, 8u, 6u);
+                if (g_xam_base >= 0x81000000u) {
+                    uint32_t xsz = g_xam_size ? g_xam_size : 0x280000u;
+                    scan_launch_refs(g_xam_base, xsz, l_base, l_end, 0x58414450u /* XADP */, 0x5841484Bu /* XAHK */, 6u, 6u);
                 }
             }
         }
@@ -2137,6 +2225,20 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t sz = *(volatile uint32_t *)(uintptr_t)(mod_ptr + 0x20u);
                     uint32_t ep_w = kptr_readable(ep) ? *(volatile uint32_t *)(uintptr_t)ep : 0u;
                     fh1_record_call(0x45584543u /* EXEC */, mod_ptr, ib, sz, ep, ep_w);
+                }
+            }
+            static int pedb_logged = 0;
+            if (!pedb_logged && kptr_readable(0x82000000u) && *(volatile uint32_t *)0x82000000u == 0x4D5A9000u) {
+                pedb_logged = 1;
+                const volatile uint8_t *pe = (const volatile uint8_t *)0x82000000u;
+                uint32_t lfa = (uint32_t)pe[0x3C] | ((uint32_t)pe[0x3D] << 8) | ((uint32_t)pe[0x3E] << 16) | ((uint32_t)pe[0x3F] << 24);
+                if (lfa < 0x800u && kptr_readable(0x82000000u + ((lfa + 0x54u) & ~3u)) && pe[lfa] == 'P' && pe[lfa + 1] == 'E') {
+                    uint32_t ts  = (uint32_t)pe[lfa + 8]    | ((uint32_t)pe[lfa + 9] << 8)    | ((uint32_t)pe[lfa + 10] << 16) | ((uint32_t)pe[lfa + 11] << 24);
+                    uint32_t rva = (uint32_t)pe[lfa + 0x28] | ((uint32_t)pe[lfa + 0x29] << 8) | ((uint32_t)pe[lfa + 0x2A] << 16) | ((uint32_t)pe[lfa + 0x2B] << 24);
+                    uint32_t sz_i = (uint32_t)pe[lfa + 0x50] | ((uint32_t)pe[lfa + 0x51] << 8) | ((uint32_t)pe[lfa + 0x52] << 16) | ((uint32_t)pe[lfa + 0x53] << 24);
+                    uint32_t ep_va = 0x82000000u + rva;
+                    uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
+                    fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
                 }
             }
             patch_fh1_title_code();
