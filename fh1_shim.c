@@ -623,6 +623,7 @@ extern void Fh1MissX_971(void);
 extern void Fh1MissX_972(void);
 extern void Fh1MissX_973(void);
 extern void Fh1MissX_977(void);
+extern void Fh1MissX_1164(void);
 extern void Fh1MissX_1166(void);
 extern void Fh1MissX_1168(void);
 extern void Fh1MissX_2197(void);
@@ -746,7 +747,7 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
         case 972u: return (uint32_t)(uintptr_t)Fh1MissX_972;
         case 973u: return (uint32_t)(uintptr_t)Fh1MissX_973;
         case 977u: return (uint32_t)(uintptr_t)Fh1MissX_977;
-        case 1164u: return VA_STUB_BC; /* XamVoiceSetMicArrayIdleUsers -> 0 */
+        case 1164u: return (uint32_t)(uintptr_t)Fh1MissX_1164; /* XamVoiceSetMicArrayIdleUsers -> 0 */
         case 1166u: return (uint32_t)(uintptr_t)Fh1MissX_1166;
         case 1168u: return (uint32_t)(uintptr_t)Fh1MissX_1168;
         case 2197u: return (uint32_t)(uintptr_t)Fh1MissX_2197;
@@ -784,7 +785,7 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
     }
     if (ord == 2181u) return VA_XAM_2181;
     if (ord == 1175u) return VA_STUB_ONE; /* XamVoiceIsActiveProcess */
-    if (ord == 1164u) return VA_STUB_BC;  /* XamVoiceSetMicArrayIdleUsers -> 0 */
+    if (ord == 1164u) return (uint32_t)(uintptr_t)Fh1MissX_1164; /* XamVoiceSetMicArrayIdleUsers -> 0 */
     uint32_t m = lookup_miss_stub(1u, ord);
     return m ? m : alloc_gen_miss_stub(1u, ord);
 }
@@ -1106,7 +1107,7 @@ NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) 
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
     if (ordinal == 1164) {
-        *out_addr = (void *)VA_STUB_BC;
+        *out_addr = (void *)(uintptr_t)Fh1MissX_1164;
         return 0;
     }
     if (ordinal == 2181) {
@@ -1137,7 +1138,7 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
     if (ordinal == 1164) {
-        *out_addr = (void *)VA_STUB_BC;
+        *out_addr = (void *)(uintptr_t)Fh1MissX_1164;
         return 0;
     }
     if (ordinal == 2181) {
@@ -1357,7 +1358,6 @@ void Fh1BugCheckC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3)
 {
     fh1_record_call(0x42554743u, code, p1, p2, p3, 0u);
     flush_log_to_hdd();
-    if (g_pfn_rtf) ((void (*)(uint32_t))g_pfn_rtf)(3u);
     for (;;) {}
 }
 
@@ -1368,10 +1368,8 @@ extern NTSTATUS Fh1TermTitleHook(NTSTATUS exit_code);
 
 void Fh1KeBugCheckExHookC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3, uint32_t p4)
 {
-    typedef void (*fn_t)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
     fh1_record_call(0x42554758u /* BUGX */, code, p1, p2, p3, p4);
     flush_log_to_hdd();
-    if (d_kbugex.trampoline) ((fn_t)d_kbugex.trampoline)(code, p1, p2, p3, p4);
     for (;;) {}
 }
 
@@ -2000,12 +1998,12 @@ static void flush_log_to_hdd(void)
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         int64_t offset = 0;
-        uint32_t disp = (!g_fh1_launched && !(g_log_wiped_mask & (1u << i))) ? 5u : 3u;
+        uint32_t disp = (g_fh1_launched && !(g_log_wiped_mask & (1u << i))) ? 5u : 3u;
         const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, disp, 0x60 };
         if ((int32_t)xa_kcall9(cargs, (void *)NtCreateFile) >= 0 && fh) {
             if ((int32_t)NtWriteFile(fh, 0, 0, 0, &iosb, (void *)out, total, &offset) >= 0) {
                 wrote_any = 1;
-                if (!g_fh1_launched) g_log_wiped_mask |= (1u << i);
+                if (g_fh1_launched) g_log_wiped_mask |= (1u << i);
             }
             NtClose(fh);
         }
