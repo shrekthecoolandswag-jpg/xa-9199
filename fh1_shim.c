@@ -1361,6 +1361,64 @@ void Fh1KeBugCheckExHookC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3, 
     for (;;) {}
 }
 
+extern void Fh1ExcHook(void);
+uint32_t g_orig_80126720 = 0x91F05C30u;
+static uint32_t g_exc_seen_code[16] = {0};
+static uint32_t g_exc_seen_addr[16] = {0};
+static volatile uint32_t g_exc_seen_cnt = 0;
+
+void Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
+{
+    if (!g_fh1_launched) return;
+    if (!kptr_readable(r4 + 0x18u)) return;
+    uint32_t code = *(volatile uint32_t *)(uintptr_t)(r4 + 0x00u);
+    if (code == 0x406D1388u) return; /* ignore SetThreadName */
+    uint32_t flags   = *(volatile uint32_t *)(uintptr_t)(r4 + 0x04u);
+    uint32_t ex_addr = *(volatile uint32_t *)(uintptr_t)(r4 + 0x0Cu);
+    uint32_t nparams = *(volatile uint32_t *)(uintptr_t)(r4 + 0x10u);
+    uint32_t info0   = (nparams >= 1u) ? *(volatile uint32_t *)(uintptr_t)(r4 + 0x14u) : 0u;
+    uint32_t info1   = (nparams >= 2u) ? *(volatile uint32_t *)(uintptr_t)(r4 + 0x18u) : 0u;
+
+    uint32_t n = g_exc_seen_cnt;
+    if (n > 16u) n = 16u;
+    for (uint32_t i = 0u; i < n; i++) {
+        if (g_exc_seen_code[i] == code && g_exc_seen_addr[i] == ex_addr) return;
+    }
+    uint32_t idx = __sync_fetch_and_add(&g_exc_seen_cnt, 1u);
+    if (idx < 16u) {
+        g_exc_seen_code[idx] = code;
+        g_exc_seen_addr[idx] = ex_addr;
+    } else {
+        return;
+    }
+    fh1_record_call(0x45584331u /* EXC1 */, code, ex_addr, r3, r5, r6);
+    fh1_record_call(0x45584332u /* EXC2 */, flags, nparams, info0, info1, g_getproc_cnt);
+    if (ex_addr >= 0x10000u && (ex_addr & 3u) == 0u && kptr_readable(ex_addr)) {
+        uint32_t wm4 = kptr_readable(ex_addr - 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr - 4u) : 0u;
+        uint32_t w0  = *(volatile uint32_t *)(uintptr_t)ex_addr;
+        uint32_t wp4 = kptr_readable(ex_addr + 4u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 4u) : 0u;
+        uint32_t wp8 = kptr_readable(ex_addr + 8u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 8u) : 0u;
+        fh1_record_call(0x45584349u /* EXCI */, ex_addr, wm4, w0, wp4, wp8);
+    }
+    uint32_t ctx_base = (r5 >= 0x10000u && (r5 & 3u) == 0u && kptr_readable(r5 + 0x200u)) ? r5
+                      : ((r3 >= 0x10000u && (r3 & 3u) == 0u && kptr_readable(r3 + 0x200u)) ? r3 : 0u);
+    if (ctx_base) {
+        uint32_t fw[4] = {0};
+        uint32_t fn = 0u;
+        for (uint32_t off = 0u; off < 0x240u && fn < 4u; off += 4u) {
+            uint32_t va = ctx_base + off;
+            if (!kptr_readable(va)) break;
+            uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
+            if (w != ex_addr && ((w >= 0x82000000u && w < 0x84000000u) || (w >= 0x88000000u && w < 0x8A000000u))) {
+                int dup = 0;
+                for (uint32_t j = 0u; j < fn; j++) if (fw[j] == w) { dup = 1; break; }
+                if (!dup) fw[fn++] = w;
+            }
+        }
+        if (fn) fh1_record_call(0x45584346u /* EXCF */, ctx_base, fw[0], fw[1], fw[2], fw[3]);
+    }
+}
+
 NTSTATUS Fh1TermTitleHookC(NTSTATUS exit_code, uint32_t caller_lr, uint32_t caller_sp)
 {
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
@@ -1877,7 +1935,7 @@ void Fh1SysFlushThreadC(void *param) {
     }
 }
 
-static void scan_launch_refs(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
+static __attribute__((unused)) void scan_launch_refs(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
                              uint32_t tag_dp, uint32_t tag_hk, uint32_t max_dp, uint32_t max_hk)
 {
     if (!start_va || !size || !l_base || l_end <= l_base) return;
@@ -1928,7 +1986,7 @@ static void scan_launch_refs(uint32_t start_va, uint32_t size, uint32_t l_base, 
     }
 }
 
-static void dump_words(uint32_t tag, uint32_t start_va, uint32_t n_quads)
+static __attribute__((unused)) void dump_words(uint32_t tag, uint32_t start_va, uint32_t n_quads)
 {
     for (uint32_t q = 0u; q < n_quads; q++) {
         uint32_t bva = start_va + q * 16u;
@@ -1940,7 +1998,7 @@ static void dump_words(uint32_t tag, uint32_t start_va, uint32_t n_quads)
     }
 }
 
-static void find_nearest_krnl_ord(uint32_t va)
+static __attribute__((unused)) void find_nearest_krnl_ord(uint32_t va)
 {
     if (!g_krnl_exp_hdr || !kptr_readable(g_krnl_exp_hdr + 0x2Cu)) return;
     const volatile uint32_t *exp_hdr = (const volatile uint32_t *)(uintptr_t)g_krnl_exp_hdr;
@@ -1961,7 +2019,7 @@ static void find_nearest_krnl_ord(uint32_t va)
     fh1_record_call(0x4B4F5244u /* KORD */, va, best_ord, best_addr, va - best_addr, 0u);
 }
 
-static void scan_launch_refs_wide(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
+static __attribute__((unused)) void scan_launch_refs_wide(uint32_t start_va, uint32_t size, uint32_t l_base, uint32_t l_end,
                                   uint32_t tag_hk, uint32_t max_hk)
 {
     if (!start_va || !size || !l_base || l_end <= l_base) return;
@@ -2262,28 +2320,26 @@ void Fh1NotifyThreadC(void *param) {
                 uint32_t k_size = kptr_readable((uint32_t)(uintptr_t)krnl + 0x20u) ? *(volatile uint32_t *)((uint8_t *)krnl + 0x20) : 0x180000u;
                 if (k_base < 0x80000000u) k_base = 0x80040000u;
                 if (!k_size || k_size > 0x400000u) k_size = 0x180000u;
-                fh1_record_call(0x4B52535Au /* KRSZ */, k_base, k_size, g_xam_base, g_xam_size, 0u);
-                scan_launch_refs(k_base, k_size, l_base, l_end, 0x4C4E4450u /* LNDP */, 0x4C4E484Bu /* LNHK */, 8u, 6u);
-                scan_launch_refs_wide(k_base, k_size, l_base, l_end, 0x4C4E4832u /* LNH2 */, 8u);
-                if (g_xam_base >= 0x81000000u) {
-                    uint32_t xsz = g_xam_size ? g_xam_size : 0x280000u;
-                    scan_launch_refs(g_xam_base, xsz, l_base, l_end, 0x58414450u /* XADP */, 0x5841484Bu /* XAHK */, 6u, 6u);
-                    if (g_xam_base + xsz > 0x8193612Cu) {
-                        scan_launch_refs(0x8193612Cu, (g_xam_base + xsz) - 0x8193612Cu, l_base, l_end, 0x58414432u, 0x58414832u /* XAH2 */, 0u, 12u);
+                (void)k_base; (void)k_size; (void)l_end;
+                if (kptr_readable(0x80126720u) && kptr_readable(0x8012672Cu)) {
+                    volatile uint32_t *phk = (volatile uint32_t *)(uintptr_t)0x80126720u;
+                    uint32_t w0 = phk[0], w1 = phk[1], w2 = phk[2], w3 = phk[3];
+                    if ((w0 >> 26) == 15u && ((w0 >> 21) & 31u) == 11u &&
+                        (w1 >> 26) == 14u && ((w1 >> 16) & 31u) == 11u &&
+                        w2 == 0x7D6903A6u && w3 == 0x4E800420u) {
+                        int32_t simm = (int32_t)(int16_t)(w1 & 0xFFFFu);
+                        uint32_t orig_tgt = ((w0 & 0xFFFFu) << 16) + (uint32_t)simm;
+                        if (orig_tgt >= l_base && orig_tgt < l_end) {
+                            g_orig_80126720 = orig_tgt;
+                            uint32_t h_va = (uint32_t)(uintptr_t)Fh1ExcHook;
+                            phk[0] = 0x3D600000u | (h_va >> 16);
+                            phk[1] = 0x616B0000u | (h_va & 0xFFFFu);
+                            flush_icache_word(&phk[0]);
+                            flush_icache_word(&phk[1]);
+                            fh1_record_call(0x4558484Bu /* EXHK */, 0x80126720u, orig_tgt, h_va, phk[0], phk[1]);
+                        }
                     }
                 }
-                find_nearest_krnl_ord(0x80077B38u);
-                find_nearest_krnl_ord(0x8010BFB4u);
-                find_nearest_krnl_ord(0x80126720u);
-                dump_words(0x4C444D50u /* LDMP */, 0x80077B20u, 2u);
-                dump_words(0x4C444D50u /* LDMP */, 0x8010BFA0u, 2u);
-                dump_words(0x4C444D50u /* LDMP */, 0x80126700u, 4u);
-                dump_words(0x4C444D50u /* LDMP */, 0x91F05C30u, 4u);
-                dump_words(0x4C444D50u /* LDMP */, 0x91F10000u, 2u);
-                dump_words(0x58444D50u /* XDMP */, 0x8190D770u, 4u);
-                dump_words(0x58444D50u /* XDMP */, 0x818FA400u, 3u);
-                dump_words(0x58444D50u /* XDMP */, 0x818FBDF0u, 2u);
-                dump_words(0x58444D50u /* XDMP */, 0x818FF700u, 3u);
             }
         }
     }
@@ -2337,7 +2393,7 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
                 }
-                dump_words(0x56444D50u /* VDMP */, 0x82AC5520u, 3u);
+
             }
             patch_fh1_title_code();
             ticks++;
