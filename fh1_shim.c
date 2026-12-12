@@ -983,6 +983,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                 }
             }
             if (is_fh1_xex2) {
+                g_fh1_launched = 1;
                 for (uint32_t i = 0; i < words; i++) {
                     if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
                         hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
@@ -1738,6 +1739,7 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
     g_fh1_stream = 0;
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
+    if (tid == 0x4D5309C9u) g_fh1_launched = 1;
     if ((tid == 0x4D5309C9u || g_fh1_launched) && g_pfn_mmp) {
         patch_fh1_title_code();
     }
@@ -1857,6 +1859,9 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
     if (st == (NTSTATUS)0xC000012Bu) {
         st = 0; /* Force success for C000012B secondary module loads */
     }
+    if (name && (__builtin_strstr(name, "default.xex") != 0 || __builtin_strstr(name, "CdRom0") != 0)) {
+        g_fh1_launched = 1;
+    }
     log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
     { static uint32_t lexe_fl = 0u; if (g_dash_ready && lexe_fl < 4u) { lexe_fl++; flush_log_to_hdd(); } }
     if (g_fh1_launched) {
@@ -1911,11 +1916,12 @@ static void flush_log_to_hdd(void)
 
     uint32_t total = (uint32_t)(p - out);
     const char *paths[4] = {
+        "\\Device\\Harddisk0\\Partition1\\fh1_log.txt",
         "\\Device\\Mass0\\fh1_log.txt",
         "\\Device\\Mass1\\fh1_log.txt",
-        "\\Device\\Mass2\\fh1_log.txt",
-        "\\Device\\Harddisk0\\Partition1\\fh1_log.txt"
+        "\\Device\\Mass2\\fh1_log.txt"
     };
+    static uint32_t g_log_wiped_mask = 0;
     int wrote_any = 0;
     for (int i = 0; i < 4; i++) {
         const char *path = paths[i];
@@ -1925,9 +1931,13 @@ static void flush_log_to_hdd(void)
         IO_STATUS_BLOCK iosb = {0};
         HANDLE fh = NULL;
         int64_t offset = 0;
-        const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, 5, 0x60 };
+        uint32_t disp = (!g_fh1_launched && !(g_log_wiped_mask & (1u << i))) ? 5u : 3u;
+        const uint32_t cargs[9] = { (uint32_t)&fh, 0x40100000, (uint32_t)&oa, (uint32_t)&iosb, 0, 0x80, 1, disp, 0x60 };
         if ((int32_t)xa_kcall9(cargs, (void *)NtCreateFile) >= 0 && fh) {
-            if ((int32_t)NtWriteFile(fh, 0, 0, 0, &iosb, (void *)out, total, &offset) >= 0) wrote_any = 1;
+            if ((int32_t)NtWriteFile(fh, 0, 0, 0, &iosb, (void *)out, total, &offset) >= 0) {
+                wrote_any = 1;
+                if (!g_fh1_launched) g_log_wiped_mask |= (1u << i);
+            }
             NtClose(fh);
         }
     }
@@ -1942,10 +1952,11 @@ static void flush_log_to_hdd(void)
 extern void Fh1SysFlushThread(void *param);
 void Fh1SysFlushThreadC(void *param) {
     (void)param;
-    int64_t wait = -10000000LL;
+    int64_t wait = -2500000LL;
     uint32_t last_cnt = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &wait);
+        if (!g_fh1_launched && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) g_fh1_launched = 1;
         if (g_fh1_launched) {
             patch_fh1_title_code();
             static int ram_checked = 0;
@@ -2398,6 +2409,7 @@ void Fh1NotifyThreadC(void *param) {
     uint32_t beats_logged = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
+        if (!g_fh1_launched && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) g_fh1_launched = 1;
         if (g_fh1_launched) {
             static int exec_logged = 0;
             if (!exec_logged && krnl) {
@@ -2425,8 +2437,9 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t ep_va = 0x82000000u + rva;
                     uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
-                    dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 9u);
-                    dump_words(0x44444D50u /* DDMP */, 0x83316580u, 4u);
+                    dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 12u);
+                    dump_words(0x44444D50u /* DDMP */, 0x83316580u, 6u);
+                    flush_log_to_hdd();
                 }
 
             }
