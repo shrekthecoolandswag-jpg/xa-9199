@@ -62,8 +62,9 @@ Fh1ThreadHook:
     lwz 0, 224(1)
     mtlr 0
     addi 1, 1, 240
-    lis 11, (d_thread + 24)@ha
-    lwz 11, (d_thread + 24)@l(11)
+    lis 11, d_thread@ha
+    addi 11, 11, d_thread@l
+    lwz 11, 24(11)
     mtctr 11
     bctr
     NV64_THUNK Fh1Thread255Hook, Fh1Thread255HookC

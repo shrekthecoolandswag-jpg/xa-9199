@@ -746,6 +746,7 @@ static uint32_t lookup_miss_stub(uint32_t is_xam, uint32_t ord) {
         case 972u: return (uint32_t)(uintptr_t)Fh1MissX_972;
         case 973u: return (uint32_t)(uintptr_t)Fh1MissX_973;
         case 977u: return (uint32_t)(uintptr_t)Fh1MissX_977;
+        case 1164u: return VA_STUB_BC; /* XamVoiceSetMicArrayIdleUsers -> 0 */
         case 1166u: return (uint32_t)(uintptr_t)Fh1MissX_1166;
         case 1168u: return (uint32_t)(uintptr_t)Fh1MissX_1168;
         case 2197u: return (uint32_t)(uintptr_t)Fh1MissX_2197;
@@ -783,6 +784,7 @@ static uint32_t resolve_fallback_stub(uint32_t lib_idx, uint32_t ord, const vola
     }
     if (ord == 2181u) return VA_XAM_2181;
     if (ord == 1175u) return VA_STUB_ONE; /* XamVoiceIsActiveProcess */
+    if (ord == 1164u) return VA_STUB_BC;  /* XamVoiceSetMicArrayIdleUsers -> 0 */
     uint32_t m = lookup_miss_stub(1u, ord);
     return m ? m : alloc_gen_miss_stub(1u, ord);
 }
@@ -1103,6 +1105,10 @@ NTSTATUS Fh1XexpGetProcHookC(uint32_t ordinal, HMODULE module, void **out_addr) 
     if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
+    if (ordinal == 1164) {
+        *out_addr = (void *)VA_STUB_BC;
+        return 0;
+    }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_2181_va;
         return 0;
@@ -1130,6 +1136,10 @@ NTSTATUS Fh1GetProcHookC(HMODULE module, uint32_t ordinal, void **out_addr) {
     if (ordinal == 803) { *out_addr = (void *)g_krnl_stub_table[802]; return 0; }
     if (ordinal == 804) { *out_addr = (void *)g_krnl_stub_table[803]; return 0; }
     if (ordinal >= 798 && ordinal <= 860) { *out_addr = (void *)g_krnl_stub_table[ordinal - 1]; return 0; }
+    if (ordinal == 1164) {
+        *out_addr = (void *)VA_STUB_BC;
+        return 0;
+    }
     if (ordinal == 2181) {
         *out_addr = (void *)g_xam_2181_va;
         return 0;
@@ -2392,7 +2402,7 @@ void Fh1NotifyThreadC(void *param) {
         if (p_getproc) {
             detour_install(&d_getproc, "XexGetProcedureAddress", p_getproc, (const void *)Fh1GetProcHook4D);
             void *p_mmp = 0; XexGetProcedureAddress(krnl, 190, &p_mmp); g_pfn_mmp = (pfnMmPhys)p_mmp; XexGetProcedureAddress(krnl, 354, &g_pfn_aeskey); XexGetProcedureAddress(krnl, 356, &g_pfn_aescbc);
-            void *p_thr = 0; XexGetProcedureAddress(krnl, 256, &p_thr); if (p_thr) detour_install(&d_thread, "PsCreateSystemThreadEx", p_thr, (const void *)Fh1ThreadHook);
+            /* Do not hook PsCreateSystemThreadEx (ord 256): native kernel handles thread creation */
             void *p_kbugex = 0; XexGetProcedureAddress(krnl, 83, &p_kbugex);
             int st_kb = p_kbugex ? detour_install(&d_kbugex, "KeBugCheckEx", p_kbugex, (const void *)Fh1KeBugCheckExHook) : -99;
             void *p_term = 0; XexGetProcedureAddress(krnl, 26, &p_term);
