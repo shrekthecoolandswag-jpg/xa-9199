@@ -1334,17 +1334,10 @@ void Fh1BugCheckC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3)
     for (;;) {}
 }
 
-static struct detour d_kbugex = {0};
-struct detour d_termtitle = {0};
-struct detour d_raiseexc  = {0};
-struct detour d_notify    = {0};
+static struct detour d_kbugex    = {0};
+static struct detour d_termtitle = {0};
 extern void Fh1KeBugCheckExHook(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3, uint32_t p4);
 extern NTSTATUS Fh1TermTitleHook(NTSTATUS exit_code);
-extern void Fh1RaiseExcHook(void *exc_rec);
-extern void Fh1NotifyUiHook(uint32_t dwType, uint32_t dwUserIndex, uint32_t dwPriority, const wchar_t *pwszStringParam, uint32_t qwParam);
-
-static uint32_t g_rais_cnt = 0;
-static uint32_t g_xntf_cnt = 0;
 
 void Fh1KeBugCheckExHookC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3, uint32_t p4)
 {
@@ -1355,40 +1348,10 @@ void Fh1KeBugCheckExHookC(uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3, 
     for (;;) {}
 }
 
-void Fh1RaiseExcPreC(void *exc_rec, uint32_t caller_lr)
-{
-    if (!g_fh1_launched) return;
-    uint32_t va = (uint32_t)(uintptr_t)exc_rec;
-    uint32_t code  = kptr_readable(va)      ? *(volatile uint32_t *)(uintptr_t)va        : 0u;
-    if (code == 0x406D1388u) return; /* SetThreadName */
-    if (g_rais_cnt >= 8u) return;
-    g_rais_cnt++;
-    uint32_t flags = kptr_readable(va + 4u) ? *(volatile uint32_t *)(uintptr_t)(va + 4u) : 0u;
-    uint32_t addr  = kptr_readable(va + 12u)? *(volatile uint32_t *)(uintptr_t)(va + 12u): 0u;
-    uint32_t tid   = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    fh1_record_call(0x52414953u /* RAIS */, code, caller_lr, addr, flags, tid);
-    if (code != 0xE06D7363u) flush_log_to_hdd();
-}
-
-void Fh1NotifyUiPreC(uint32_t dwType, uint32_t dwUserIndex, uint32_t dwPriority, const wchar_t *pwszStringParam, uint32_t caller_lr)
-{
-    if (!g_fh1_launched || g_xntf_cnt >= 8u) return;
-    g_xntf_cnt++;
-    uint32_t s0 = 0u;
-    uint32_t sva = (uint32_t)(uintptr_t)pwszStringParam;
-    if (kptr_readable(sva) && kptr_readable(sva + 4u)) {
-        const volatile uint16_t *ws = (const volatile uint16_t *)(uintptr_t)sva;
-        for (int i = 0; i < 4 && ws[i]; i++) s0 = (s0 << 8) | (ws[i] & 0xFFu);
-    }
-    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    fh1_record_call(0x584E5446u /* XNTF */, dwType, caller_lr, s0, (dwUserIndex << 16) | (dwPriority & 0xFFFFu), tid);
-    flush_log_to_hdd();
-}
-
-void Fh1TermTitlePreC(uint32_t exit_code, uint32_t caller_lr, uint32_t caller_sp)
+NTSTATUS Fh1TermTitleHookC(NTSTATUS exit_code, uint32_t caller_lr, uint32_t caller_sp)
 {
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-    fh1_record_call(0x54544552u /* TTER */, exit_code, caller_lr, caller_sp, g_xmedia_mod, g_getproc_cnt);
+    fh1_record_call(0x54544552u /* TTER */, (uint32_t)exit_code, caller_lr, caller_sp, g_xmedia_mod, g_getproc_cnt);
     if (g_fh1_launched && caller_sp >= 0x70000000u && (caller_sp & 3u) == 0u) {
         uint32_t st_words[16] = {0};
         uint32_t st_n = 0u;
@@ -1428,6 +1391,8 @@ void Fh1TermTitlePreC(uint32_t exit_code, uint32_t caller_lr, uint32_t caller_sp
         }
     }
     flush_log_to_hdd();
+    typedef NTSTATUS (*fn_t)(NTSTATUS);
+    return d_termtitle.trampoline ? ((fn_t)d_termtitle.trampoline)(exit_code) : 0;
 }
 
 static const uint8_t fh1_sbox[256] = {
@@ -2111,10 +2076,7 @@ void Fh1NotifyThreadC(void *param) {
             int st_kb = p_kbugex ? detour_install(&d_kbugex, "KeBugCheckEx", p_kbugex, (const void *)Fh1KeBugCheckExHook) : -99;
             void *p_term = 0; XexGetProcedureAddress(krnl, 26, &p_term);
             int st_tt = p_term ? detour_install(&d_termtitle, "ExTerminateTitleProcess", p_term, (const void *)Fh1TermTitleHook) : -99;
-            void *p_rais = 0; XexGetProcedureAddress(krnl, 310, &p_rais);
-            int st_rs = p_rais ? detour_install(&d_raiseexc, "RtlRaiseException", p_rais, (const void *)Fh1RaiseExcHook) : -99;
-            int st_nt = p_ntf ? detour_install(&d_notify, "XNotifyQueueUI", p_ntf, (const void *)Fh1NotifyUiHook) : -99;
-            fh1_record_call(0x46484F4Bu /* FHOK */, (uint32_t)st_kb, (uint32_t)st_tt, (uint32_t)st_rs, (uint32_t)st_nt, 0u);
+            fh1_record_call(0x46484F4Bu /* FHOK */, (uint32_t)st_kb, (uint32_t)st_tt, (uint32_t)(uintptr_t)p_kbugex, (uint32_t)(uintptr_t)p_term, 0u);
             HMODULE h_launch = 0;
             XexGetModuleHandle("launch.xex", &h_launch);
             void *p_dbg89 = 0; XexGetProcedureAddress(krnl, 89, &p_dbg89);
@@ -2125,7 +2087,8 @@ void Fh1NotifyThreadC(void *param) {
             if (l_base && l_size && l_size < 0x1000000u) {
                 uint32_t l_end = l_base + l_size;
                 uint32_t found = 0u;
-                for (uint32_t va = 0x80060000u; va < 0x8012B000u && found < 4u; va += 4u) {
+                for (uint32_t va = 0x80060000u; va < 0x8012AFC0u && found < 4u; va += 4u) {
+                    if ((va & 0xFFFu) == 0u && !kptr_readable(va)) { va += 0xFFCu; continue; }
                     volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)va;
                     uint32_t w0 = p[0], w1 = p[1];
                     if ((w0 >> 26) == 15u && (w1 >> 26) == 24u && ((w0 >> 21) & 31u) == ((w1 >> 21) & 31u)) {
