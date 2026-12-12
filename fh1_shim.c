@@ -1365,7 +1365,9 @@ extern void Fh1ExcHook(void);
 uint32_t g_orig_80126720 = 0x91F05C30u;
 static uint32_t g_exc_seen_code[16] = {0};
 static uint32_t g_exc_seen_addr[16] = {0};
+static uint32_t g_exc_seen_r6[16]   = {0};
 static volatile uint32_t g_exc_seen_cnt = 0;
+static volatile int g_excd_done = 0;
 
 void Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
 {
@@ -1382,12 +1384,14 @@ void Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
     uint32_t n = g_exc_seen_cnt;
     if (n > 16u) n = 16u;
     for (uint32_t i = 0u; i < n; i++) {
-        if (g_exc_seen_code[i] == code && g_exc_seen_addr[i] == ex_addr) return;
+        if (g_exc_seen_code[i] == code && g_exc_seen_addr[i] == ex_addr && g_exc_seen_r6[i] == r6) return;
     }
+    if (n >= 12u && r6 == 0u && code != 0xC000001Du) return;
     uint32_t idx = __sync_fetch_and_add(&g_exc_seen_cnt, 1u);
     if (idx < 16u) {
         g_exc_seen_code[idx] = code;
         g_exc_seen_addr[idx] = ex_addr;
+        g_exc_seen_r6[idx]   = r6;
     } else {
         return;
     }
@@ -1400,22 +1404,50 @@ void Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
         uint32_t wp8 = kptr_readable(ex_addr + 8u) ? *(volatile uint32_t *)(uintptr_t)(ex_addr + 8u) : 0u;
         fh1_record_call(0x45584349u /* EXCI */, ex_addr, wm4, w0, wp4, wp8);
     }
-    uint32_t ctx_base = (r5 >= 0x10000u && (r5 & 3u) == 0u && kptr_readable(r5 + 0x200u)) ? r5
-                      : ((r3 >= 0x10000u && (r3 & 3u) == 0u && kptr_readable(r3 + 0x200u)) ? r3 : 0u);
-    if (ctx_base) {
-        uint32_t fw[4] = {0};
-        uint32_t fn = 0u;
-        for (uint32_t off = 0u; off < 0x240u && fn < 4u; off += 4u) {
-            uint32_t va = ctx_base + off;
-            if (!kptr_readable(va)) break;
-            uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
-            if (w != ex_addr && ((w >= 0x82000000u && w < 0x84000000u) || (w >= 0x88000000u && w < 0x8A000000u))) {
-                int dup = 0;
-                for (uint32_t j = 0u; j < fn; j++) if (fw[j] == w) { dup = 1; break; }
-                if (!dup) fw[fn++] = w;
+    if (code != 0x80000003u && !__sync_lock_test_and_set(&g_excd_done, 1)) {
+        uint32_t ctx_base = (r5 >= 0x10000u && (r5 & 3u) == 0u && kptr_readable(r5 + 0x200u)) ? r5
+                          : ((r3 >= 0x10000u && (r3 & 3u) == 0u && kptr_readable(r3 + 0x200u)) ? r3 : 0u);
+        uint32_t sp_found = 0u;
+        if (ctx_base) {
+            uint32_t po[10] = {0}, pw[10] = {0}, pn = 0u;
+            uint32_t stk_hi = ctx_base & 0xFF000000u;
+            for (uint32_t off = 0u; off < 0x280u && pn < 10u; off += 4u) {
+                uint32_t va = ctx_base + off;
+                if (!kptr_readable(va)) break;
+                uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
+                int ok = ((w >= 0x80040000u && w < 0x84000000u) ||
+                          (w >= 0x88000000u && w < 0x8A000000u) ||
+                          (w >= 0xFFFF0000u));
+                if (!sp_found && (w & 0xFF000000u) == stk_hi && w > ctx_base + 0x200u && w < ctx_base + 0x20000u && w != r3) {
+                    sp_found = w;
+                    ok = 1;
+                }
+                if (ok) { po[pn] = off; pw[pn] = w; pn++; }
+            }
+            for (uint32_t i = 0u; i < pn; i += 2u) {
+                fh1_record_call(0x45584344u /* EXCD */, ctx_base, po[i], pw[i],
+                                (i + 1u < pn) ? po[i + 1u] : 0u, (i + 1u < pn) ? pw[i + 1u] : 0u);
             }
         }
-        if (fn) fh1_record_call(0x45584346u /* EXCF */, ctx_base, fw[0], fw[1], fw[2], fw[3]);
+        if (sp_found && kptr_readable(sp_found)) {
+            uint32_t sw[8] = {0}, sn = 0u;
+            for (uint32_t off = 0u; off < 0x400u && sn < 8u; off += 4u) {
+                uint32_t va = sp_found + off;
+                if (!kptr_readable(va)) break;
+                uint32_t w = *(volatile uint32_t *)(uintptr_t)va;
+                if ((w >= 0x82000000u && w < 0x84000000u) || (w >= 0x88000000u && w < 0x8A000000u)) {
+                    int dup = 0;
+                    for (uint32_t j = 0u; j < sn; j++) if (sw[j] == w) { dup = 1; break; }
+                    if (!dup) sw[sn++] = w;
+                }
+            }
+            for (uint32_t i = 0u; i < sn; i += 4u) {
+                fh1_record_call(0x45584353u /* EXCS */, sp_found, sw[i],
+                                (i + 1u < sn) ? sw[i + 1u] : 0u,
+                                (i + 2u < sn) ? sw[i + 2u] : 0u,
+                                (i + 3u < sn) ? sw[i + 3u] : 0u);
+            }
+        }
     }
 }
 
@@ -2337,6 +2369,7 @@ void Fh1NotifyThreadC(void *param) {
                             flush_icache_word(&phk[0]);
                             flush_icache_word(&phk[1]);
                             fh1_record_call(0x4558484Bu /* EXHK */, 0x80126720u, orig_tgt, h_va, phk[0], phk[1]);
+                            dump_words(0x4C444D32u /* LDM2 */, 0x91F05CE0u, 6u);
                         }
                     }
                 }
@@ -2392,6 +2425,8 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t ep_va = 0x82000000u + rva;
                     uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
+                    dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 9u);
+                    dump_words(0x44444D50u /* DDMP */, 0x83316580u, 4u);
                 }
 
             }
