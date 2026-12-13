@@ -1862,6 +1862,13 @@ void Fh1LaunchTitleHookC(const char *path, uint32_t flags)
     ((fn_t)d_launch.trampoline)(path, flags);
 }
 
+static volatile uint32_t g_hv17_dumped = 0u;
+static uint32_t g_lexe_seen_hash[16] = {0};
+static uint32_t g_lexe_seen_st[16]   = {0};
+static uint32_t g_lexe_seen_flg[16]  = {0};
+static uint32_t g_lexe_seen_hdl[16]  = {0};
+static volatile uint32_t g_lexe_seen_cnt = 0u;
+
 NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMODULE *mod)
 {
     typedef NTSTATUS (*fn_t)(const char *, uint32_t, uint32_t, HMODULE *);
@@ -1899,9 +1906,12 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
         fh1_record_call(0x45505641u, (uint32_t)st, 0u, ep_va, ep_op, 0u);
 
         uint32_t n = g_hv17_cnt;
-        if (n > 64) n = 64;
-        for (uint32_t i = 0; i < n; i++) {
-            fh1_record_call(0x48563137 /* HV17 */, g_hv17_ords[i], i, n, 0, 0);
+        if (n > 64u) n = 64u;
+        if (g_hv17_dumped < n) {
+            for (uint32_t i = g_hv17_dumped; i < n; i++) {
+                fh1_record_call(0x48563137 /* HV17 */, g_hv17_ords[i], i, n, 0, 0);
+            }
+            g_hv17_dumped = n;
         }
         flush_log_to_hdd();
     }
@@ -1911,6 +1921,9 @@ NTSTATUS Fh1LoadImgHookC(const char *name, uint32_t flags, uint32_t min_ver, HMO
 NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32_t min_ver)
 {
     typedef NTSTATUS (*fn_t)(const char *, HMODULE *, uint32_t, uint32_t);
+    uint32_t arg_flags  = (uint32_t)(uintptr_t)mod;   /* r4: dwModuleTypeFlags */
+    uint32_t arg_minver = flags;                       /* r5: dwMinimumVersion */
+    uint32_t arg_phnd   = min_ver;                     /* r6: PHANDLE pHandle */
     int is_facade = (name && (__builtin_strstr(name, "Facade") != 0 || __builtin_strstr(name, "facade") != 0));
     if (is_facade && g_hv17_addr) {
         uint32_t sc19_va = g_hv17_addr + 0x20u;
@@ -1918,36 +1931,68 @@ NTSTATUS Fh1LoadExecHookC(const char *name, HMODULE *mod, uint32_t flags, uint32
             typedef uint32_t (*fn_sc19_t)(uint32_t);
             uint32_t r0 = ((fn_sc19_t)sc19_va)(0u);
             uint32_t r1 = ((fn_sc19_t)sc19_va)(1u);
-            fh1_record_call(0x53433139u /* SC19 */, r0, r1, (uint32_t)(uintptr_t)mod, flags, min_ver);
+            fh1_record_call(0x53433139u /* SC19 */, r0, r1, arg_flags, arg_minver, arg_phnd);
             flush_log_to_hdd();
         }
     }
     if (is_facade) g_in_facade = 1;
     NTSTATUS st = ((fn_t)d_loadexec.trampoline)(name, mod, flags, min_ver);
     g_in_facade = 0;
+    uint32_t out_h = kptr_readable(arg_phnd) ? *(volatile uint32_t *)(uintptr_t)arg_phnd : 0u;
     if (is_facade) {
-        uint32_t out_h = (st >= 0 && min_ver >= 0x10000u && min_ver < 0xC0000000u && (min_ver & 3u) == 0u) ? *(volatile uint32_t *)min_ver : 0u;
         g_xmedia_st = (uint32_t)st;
         if (st >= 0 && out_h && __builtin_strstr(name, "XMedia") != 0) g_xmedia_mod = out_h;
         log_xex_event(0x46414344u /* FACD */, (uint32_t)st, out_h, name);
         flush_log_to_hdd();
         return st;
     }
-    if (st == (NTSTATUS)0xC000012Bu) {
-        st = 0; /* Force success for C000012B secondary module loads */
+    NTSTATUS orig_st = st;
+    uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    if (cur_tid == 0x4D5309C9u && st == (NTSTATUS)0xC000012Bu) {
+        st = 0; /* Force success for C000012B secondary module loads on FH1 */
     }
     if (name && (__builtin_strstr(name, "default.xex") != 0 || __builtin_strstr(name, "CdRom0") != 0)) {
         g_fh1_launched = 1;
     }
-    log_xex_event(0x4C455845 /* LEXE */, (uint32_t)st, min_ver, name);
-    { static uint32_t lexe_fl = 0u; if (g_dash_ready && lexe_fl < 4u) { lexe_fl++; flush_log_to_hdd(); } }
+    uint32_t nh = 2166136261u;
+    if (name) {
+        for (const uint8_t *p = (const uint8_t *)name; *p; p++) {
+            nh = (nh ^ *p) * 16777619u;
+        }
+    }
+    int do_log = 0;
+    uint32_t scnt = g_lexe_seen_cnt;
+    if (scnt > 16u) scnt = 16u;
+    for (uint32_t i = 0; i < scnt; i++) {
+        if (g_lexe_seen_hash[i] == nh && g_lexe_seen_st[i] == (uint32_t)orig_st &&
+            g_lexe_seen_flg[i] == arg_flags && g_lexe_seen_hdl[i] == out_h) {
+            scnt = 0xFFFFFFFFu;
+            break;
+        }
+    }
+    if (scnt != 0xFFFFFFFFu && g_lexe_seen_cnt < 16u) {
+        uint32_t idx = g_lexe_seen_cnt++;
+        g_lexe_seen_hash[idx] = nh;
+        g_lexe_seen_st[idx]   = (uint32_t)orig_st;
+        g_lexe_seen_flg[idx]  = arg_flags;
+        g_lexe_seen_hdl[idx]  = out_h;
+        do_log = 1;
+    }
+    if (do_log) {
+        log_xex_event(0x4C455845 /* LEXE */, (uint32_t)orig_st, arg_minver, name);
+        fh1_record_call(0x4C455841u /* LEXA */, (uint32_t)st, arg_phnd, arg_flags, arg_minver, out_h);
+        if (g_dash_ready) flush_log_to_hdd();
+    }
     if (g_fh1_launched) {
         uint32_t n = g_hv17_cnt;
-        if (n > 64) n = 64;
-        for (uint32_t i = 0; i < n; i++) {
-            fh1_record_call(0x48563137 /* HV17 */, g_hv17_ords[i], i, n, 0, 0);
+        if (n > 64u) n = 64u;
+        if (g_hv17_dumped < n) {
+            for (uint32_t i = g_hv17_dumped; i < n; i++) {
+                fh1_record_call(0x48563137 /* HV17 */, g_hv17_ords[i], i, n, 0, 0);
+            }
+            g_hv17_dumped = n;
+            flush_log_to_hdd();
         }
-        flush_log_to_hdd();
         g_fh1_launched = 2;
     }
     return st;
@@ -2271,27 +2316,10 @@ void Fh1NotifyThreadC(void *param) {
         void *p_li = 0, *p_le = 0;
         XexGetProcedureAddress(krnl, 408 /* XexLoadImage */, &p_li);
         XexGetProcedureAddress(krnl, 409 /* XexLoadExecutable */, &p_le);
-        if (p_le) {
-            volatile uint32_t *pw = (volatile uint32_t *)p_le;
-            uint32_t sub = 0u;
-            for (uint32_t i = 0; i < 40u; i += 4u) {
-                fh1_record_call(0x4B343039u /* K409 */, (uint32_t)p_le + i * 4u, pw[i], pw[i+1], pw[i+2], pw[i+3]);
-            }
-            for (uint32_t i = 0; i < 40u; i++) {
-                uint32_t wi = pw[i];
-                if ((wi >> 26) == 18u && (wi & 3u) <= 1u) {
-                    int32_t li = (int32_t)(wi & 0x03FFFFFCu);
-                    if (li & 0x02000000) li -= 0x04000000;
-                    if (li > 0x40 || li < -0x40) { sub = (uint32_t)p_le + i * 4u + (uint32_t)li; break; }
-                }
-            }
-            if (sub >= 0x80040000u && sub < 0x80180000u) {
-                volatile uint32_t *ps = (volatile uint32_t *)sub;
-                for (uint32_t i = 0; i < 120u; i += 4u) {
-                    fh1_record_call(0x584C4931u /* XLI1 */, sub + i * 4u, ps[i], ps[i+1], ps[i+2], ps[i+3]);
-                }
-            }
-        }
+        fh1_record_call(0x4B343038u /* K408 */, (uint32_t)(uintptr_t)p_li, (uint32_t)(uintptr_t)p_le, 0u, 0u, 0u);
+        dump_words(0x4B353633u /* K563 */, 0x80075630u, 8u);
+        dump_words(0x4B393134u /* K914 */, 0x80079140u, 8u);
+        dump_words(0x4B354530u /* K5E0 */, 0x80075E00u, 8u);
         if (p_li) detour_install(&d_loadimg,  "XexLoadImage",      p_li, Fh1LoadImgHook);
         if (p_le) detour_install(&d_loadexec, "XexLoadExecutable", p_le, Fh1LoadExecHook);
         void *p_se = 0; XexGetProcedureAddress(krnl, 416 /* XexStartExecutable */, &p_se); if (p_se) detour_install(&d_startexec, "XexStartExecutable", p_se, Fh1StartExecHook);
