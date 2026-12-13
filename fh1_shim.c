@@ -68,6 +68,11 @@ static volatile uint32_t g_xam_base = 0;
 static volatile uint32_t g_xam_size = 0;
 static volatile int g_flush_lock = 0;
 static volatile uint32_t g_xmedia_st = 0;
+static inline int is_retail_game_tid(uint32_t tid) {
+    if (tid == 0u || (tid & 0xFF000000u) == 0xFF000000u) return 0;
+    if (tid == 0xF5D20000u || tid == 0xC0DE9999u || tid == 0x00000189u) return 0;
+    return 1;
+}
 static volatile uint32_t g_xmedia_mod = 0;
 static volatile uint32_t g_getproc_cnt = 0;
 static volatile uint32_t g_last_xmgp_ord = 0xFFFFFFFFu;
@@ -968,6 +973,7 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     typedef uint32_t (*fn_hv18_t)(uint32_t, uint32_t, uint32_t, uint32_t);
     int patched = 0;
     int is_xex2 = 0;
+    uint32_t xex_tid = 0u;
     uint32_t buf_va = (r3 >= 0x80000000u) ? r3 : ((r3 > 0u && r3 < 0x20000000u) ? (0x80000000u | r3) : 0u);
     if (buf_va >= 0x80000000u && r4 >= 0x100u && r4 <= 0x40000u && (buf_va & 3u) == 0u) {
         volatile uint32_t *hdr = (volatile uint32_t *)buf_va;
@@ -981,15 +987,14 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
                     uint32_t hid = hdr[6u + i * 2u];
                     uint32_t val = hdr[7u + i * 2u];
                     if (hid == 0x00040006u && (val & 3u) == 0u && (val >> 2) + 4u <= words) {
-                        if (hdr[(val >> 2) + 3u] == 0x4D5309C9u) {
-                            is_fh1_xex2 = 1;
-                            break;
-                        }
+                        xex_tid = hdr[(val >> 2) + 3u];
+                        if (xex_tid == 0x4D5309C9u) is_fh1_xex2 = 1;
+                        break;
                     }
                 }
             }
+            if (is_retail_game_tid(xex_tid)) g_fh1_launched = 1;
             if (is_fh1_xex2) {
-                g_fh1_launched = 1;
                 for (uint32_t i = 0; i < words; i++) {
                     if (hdr[i] == 0x203CD600u) { /* 2.0.15574.0 */
                         hdr[i] = 0x2023EF00u;    /* 2.0.9199.0 */
@@ -1064,8 +1069,8 @@ uint32_t Fh1Hv18HookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6) {
     static uint32_t hv18_seen = 0u;
     if (hv18_seen < 48u || is_xex2 || patched || res != 0 || g_fh1_stream >= 2) {
         hv18_seen++;
-        uint32_t r4_w0 = r4;
-        fh1_record_call(0x48563138 /* HV18 */, res, r4_w0, r3, r4, r5);
+        uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+        fh1_record_call(0x48563138 /* HV18 */, res, r4, r3, w0, xex_tid ? xex_tid : (cur_tid ? cur_tid : r5));
     }
     return res;
 }
@@ -1317,16 +1322,17 @@ static void flush_log_to_hdd(void);
 NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
 {
     typedef NTSTATUS (*fn_t)(void *, uint32_t, void **);
+    uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     if (g_fh1_launched && (uint32_t)(uintptr_t)mod == 0x82000000u) {
-        fh1_record_call(0x47505243u, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)(uintptr_t)mod, 0xBAD00001u, 0x4D5309C9u);
+        fh1_record_call(0x47505243u, ord, (uint32_t)(uintptr_t)__builtin_return_address(0), (uint32_t)(uintptr_t)mod, 0xBAD00001u, cur_tid);
         if (out_addr) *out_addr = (void *)(uintptr_t)alloc_gen_miss_stub(3u, ord);
         return 0;
     }
     NTSTATUS st = ((fn_t)d_getproc.trampoline)(mod, ord, out_addr);
     if (g_fh1_launched) {
-        uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
-        if (tid == 0x4D5309C9u) {
-            patch_fh1_title_code();
+        uint32_t tid = cur_tid;
+        if (tid == 0x4D5309C9u) patch_fh1_title_code();
+        if (is_retail_game_tid(tid)) {
             g_getproc_cnt++;
             if (g_xmedia_mod && (uint32_t)(uintptr_t)mod == g_xmedia_mod) {
                 if (ord != g_last_xmgp_ord) {
@@ -1337,7 +1343,7 @@ NTSTATUS Fh1GetProcHook4DC(void *mod, uint32_t ord, void **out_addr)
             if (st < 0 || !out_addr || !*out_addr) {
         uint32_t mbase = mod ? *(volatile uint32_t *)((uint8_t *)mod + 0x18) : 0u;
         uint32_t caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
-        fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, 0x4D5309C9u);
+        fh1_record_call(0x47505243u, ord, caller, mbase, (uint32_t)st, tid);
         if (out_addr) {
             if (mbase == 0x80040000u) {
                 *out_addr = (void *)resolve_fallback_stub(0u, ord, NULL, 1u, 0u, 0x80040000u);
@@ -1409,7 +1415,8 @@ uint32_t Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
         r_m4 = (r_back >= 0x70000000u && kptr_readable(r_back - 4u)) ? *(volatile uint32_t *)(uintptr_t)(r_back - 4u) : 0u;
         uint32_t b2 = (r_back >= 0x70000000u && kptr_readable(r_back)) ? *(volatile uint32_t *)(uintptr_t)r_back : 0u;
         r_b2m8 = (b2 >= 0x70000000u && kptr_readable(b2 - 8u)) ? *(volatile uint32_t *)(uintptr_t)(b2 - 8u) : 0u;
-        if (ctx_lr == 0x82A746B0u && (r_m8 == 0x82A74EFCu || r_m4 == 0x82A74EFCu) && g_recv_cnt < 64u) {
+        uint32_t exc_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+        if (exc_tid == 0x4D5309C9u && ctx_lr == 0x82A746B0u && (r_m8 == 0x82A74EFCu || r_m4 == 0x82A74EFCu) && g_recv_cnt < 64u) {
             can_recv = 1u;
         }
     }
@@ -1468,7 +1475,8 @@ uint32_t Fh1ExcHookC(uint32_t r3, uint32_t r4, uint32_t r5, uint32_t r6)
                         fh1_record_call(0x45584344u /* EXCD */, ctx_base, po[i], pw[i],
                                         (i + 1u < pn) ? po[i + 1u] : 0u, (i + 1u < pn) ? pw[i + 1u] : 0u);
                     }
-                    uint32_t ddmp_cnt = kptr_readable(0x833165BCu) ? *(volatile uint32_t *)(uintptr_t)0x833165BCu : 0u;
+                    uint32_t exc_tid2 = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+                    uint32_t ddmp_cnt = (exc_tid2 == 0x4D5309C9u && kptr_readable(0x833165BCu)) ? *(volatile uint32_t *)(uintptr_t)0x833165BCu : 0u;
                     if (!__sync_lock_test_and_set(&g_spch_done, 1)) {
                         fh1_record_call(0x53504348u /* SPCH */, r_sp, r_back, r_m8, r_b2m8, ddmp_cnt);
                         fh1_record_call(0x47505233u /* GPR3 */,
@@ -1806,8 +1814,8 @@ NTSTATUS Fh1StartExecHookC(HMODULE mod)
     g_fh1_stream = 0;
     uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
     fh1_record_call(0x53455845 /* SEXE */, (uint32_t)(uintptr_t)mod, tid, 0u, 0u, 0u);
-    if (tid == 0x4D5309C9u) g_fh1_launched = 1;
-    if ((tid == 0x4D5309C9u || g_fh1_launched) && g_pfn_mmp) {
+    if (is_retail_game_tid(tid)) g_fh1_launched = 1;
+    if (tid == 0x4D5309C9u && g_pfn_mmp) {
         patch_fh1_title_code();
     }
     return ((fn_t)d_startexec.trampoline)(mod);
@@ -1819,7 +1827,8 @@ void Fh1ThreadPreC(void *r8, void *r9) {
     uint32_t sr = (uint32_t)(uintptr_t)r8;
     uint32_t sc = (uint32_t)(uintptr_t)r9;
     uint32_t ep = (sr >= 0x82000000u && sr < 0x84000000u) ? sr : ((sc >= 0x82000000u && sc < 0x84000000u) ? sc : 0u);
-    if (g_fh1_launched && ep) {
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    if (g_fh1_launched && tid == 0x4D5309C9u && ep) {
         fh1_decrypt_pal_image_direct(ep);
     }
 }
@@ -1828,7 +1837,8 @@ static struct detour d_thread255 = {0};
 extern NTSTATUS Fh1Thread255Hook(void *r3, uint32_t r4, void *r5, void *r6, void *r7, void *r8, void *r9);
 NTSTATUS Fh1Thread255HookC(void *r3, uint32_t r4, void *r5, void *r6, void *r7, void *r8, void *r9) {
     uint32_t sr = (uint32_t)(uintptr_t)r8;
-    if (g_fh1_launched && sr >= 0x82000000u && sr < 0x84000000u) {
+    uint32_t tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+    if (g_fh1_launched && tid == 0x4D5309C9u && sr >= 0x82000000u && sr < 0x84000000u) {
         fh1_decrypt_pal_image_direct(sr);
     }
     typedef NTSTATUS (*fn_t255_t)(void *, uint32_t, void *, void *, void *, void *, void *);
@@ -2023,9 +2033,10 @@ void Fh1SysFlushThreadC(void *param) {
     uint32_t last_cnt = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &wait);
-        if (!g_fh1_launched && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) g_fh1_launched = 1;
+        uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+        if (!g_fh1_launched && is_retail_game_tid(cur_tid)) g_fh1_launched = 1;
         if (g_fh1_launched) {
-            patch_fh1_title_code();
+            if (cur_tid == 0x4D5309C9u) patch_fh1_title_code();
             static int ram_checked = 0;
             if (!ram_checked) {
                 ram_checked = 1;
@@ -2476,7 +2487,8 @@ void Fh1NotifyThreadC(void *param) {
     uint32_t beats_logged = 0;
     for (;;) {
         KeDelayExecutionThread(0, 0, &interval);
-        if (!g_fh1_launched && fn_XamGetCurrentTitleId && fn_XamGetCurrentTitleId() == 0x4D5309C9u) g_fh1_launched = 1;
+        uint32_t cur_tid = fn_XamGetCurrentTitleId ? fn_XamGetCurrentTitleId() : 0u;
+        if (!g_fh1_launched && is_retail_game_tid(cur_tid)) g_fh1_launched = 1;
         if (g_fh1_launched) {
             static int exec_logged = 0;
             if (!exec_logged && krnl) {
@@ -2504,36 +2516,38 @@ void Fh1NotifyThreadC(void *param) {
                     uint32_t ep_va = 0x82000000u + rva;
                     uint32_t ep_w  = kptr_readable(ep_va) ? *(volatile uint32_t *)(uintptr_t)ep_va : 0u;
                     fh1_record_call(0x50454442u /* PEDB */, ts, ep_va, ep_w, sz_i, lfa);
-                    dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 12u);
-                    dump_words(0x44444D50u /* DDMP */, 0x83316580u, 6u);
-                    dump_words(0x53314450u /* S1DP */, 0x831EDEC0u, 4u);
-                    dump_words(0x53324450u /* S2DP */, 0x831ECEE0u, 4u);
-                    dump_words(0x5647444Du /* VGDM */, 0x82481310u, 2u);
-                    dump_words(0x4642444Du /* FBDM */, 0x82C0ADA8u, 2u);
-                    dump_words(0x4352444Du /* CRDM */, 0x82A74EC0u, 3u);
-                    if (kptr_readable(0x831EDEDCu) && kptr_readable(0x831EDEE8u)) {
-                        volatile uint32_t *ps = (volatile uint32_t *)(uintptr_t)0x831EDEDCu;
-                        uint32_t s0 = ps[0], s1 = ps[1], s2 = ps[2], s3 = ps[3];
-                        if ((s0 & 0xFFFF0000u) == 0x3D600000u && (s1 & 0xFFFF0000u) == 0x616B0000u &&
-                            s2 == 0x7D6903A6u && s3 == 0x4E800420u) {
-                            uint32_t tgt = ((s0 & 0xFFFFu) << 16) | (s1 & 0xFFFFu);
-                            if (kptr_readable(tgt)) dump_words(0x54444D50u /* TDMP */, tgt, 2u);
-                            if (!kptr_readable(tgt) || tgt == 0u || tgt >= 0xFFFF0000u || tgt == VA_STUB_MISS) {
-                                uint32_t sfr = (uint32_t)(uintptr_t)Fh1SafeFailRead;
-                                ps[0] = 0x3D600000u | (sfr >> 16);
-                                ps[1] = 0x616B0000u | (sfr & 0xFFFFu);
-                                flush_icache_word(&ps[0]);
-                                flush_icache_word(&ps[1]);
-                                fh1_record_call(0x42414454u /* BADT */, 0x831EDEDCu, tgt, s0, s1, sfr);
+                    if (cur_tid == 0x4D5309C9u) {
+                        dump_words(0x43444D50u /* CDMP */, 0x82A74640u, 12u);
+                        dump_words(0x44444D50u /* DDMP */, 0x83316580u, 6u);
+                        dump_words(0x53314450u /* S1DP */, 0x831EDEC0u, 4u);
+                        dump_words(0x53324450u /* S2DP */, 0x831ECEE0u, 4u);
+                        dump_words(0x5647444Du /* VGDM */, 0x82481310u, 2u);
+                        dump_words(0x4642444Du /* FBDM */, 0x82C0ADA8u, 2u);
+                        dump_words(0x4352444Du /* CRDM */, 0x82A74EC0u, 3u);
+                        if (kptr_readable(0x831EDEDCu) && kptr_readable(0x831EDEE8u)) {
+                            volatile uint32_t *ps = (volatile uint32_t *)(uintptr_t)0x831EDEDCu;
+                            uint32_t s0 = ps[0], s1 = ps[1], s2 = ps[2], s3 = ps[3];
+                            if ((s0 & 0xFFFF0000u) == 0x3D600000u && (s1 & 0xFFFF0000u) == 0x616B0000u &&
+                                s2 == 0x7D6903A6u && s3 == 0x4E800420u) {
+                                uint32_t tgt = ((s0 & 0xFFFFu) << 16) | (s1 & 0xFFFFu);
+                                if (kptr_readable(tgt)) dump_words(0x54444D50u /* TDMP */, tgt, 2u);
+                                if (!kptr_readable(tgt) || tgt == 0u || tgt >= 0xFFFF0000u || tgt == VA_STUB_MISS) {
+                                    uint32_t sfr = (uint32_t)(uintptr_t)Fh1SafeFailRead;
+                                    ps[0] = 0x3D600000u | (sfr >> 16);
+                                    ps[1] = 0x616B0000u | (sfr & 0xFFFFu);
+                                    flush_icache_word(&ps[0]);
+                                    flush_icache_word(&ps[1]);
+                                    fh1_record_call(0x42414454u /* BADT */, 0x831EDEDCu, tgt, s0, s1, sfr);
+                                }
                             }
                         }
+                        patch_fh1_title_code();
                     }
-                    patch_fh1_title_code();
                     flush_log_to_hdd();
                 }
 
             }
-            patch_fh1_title_code();
+            if (cur_tid == 0x4D5309C9u) patch_fh1_title_code();
             ticks++;
             int need_flush = 0;
             if ((ticks % 4u) == 0u && ticks <= 120u) {
